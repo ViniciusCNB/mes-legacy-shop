@@ -2,6 +2,7 @@ package br.ufmg.mes.shop.security;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.util.Collections;
 import java.util.regex.Pattern;
 
 import br.ufmg.mes.shop.support.HttpResult;
@@ -295,6 +296,71 @@ public class SecurityAdminIT {
                 new Object[] {"PATCH", "/api/admin/products/10/stock", "{\"stockQuantity\":1.5}", null},
                 new Object[] {"PATCH", "/api/admin/products/10/stock", "{\"stockQuantity\":\"1\"}", null}
         };
+    }
+
+    @Test
+    public void acceptsMaximumTextLengthsAndRejectsOneCharacterMore() throws Exception {
+        String sku = String.join("", Collections.nCopies(64, "S"));
+        String name = String.join("", Collections.nCopies(160, "n"));
+
+        HttpResult created = request("POST", "/api/admin/products",
+                CREATE.replace("ADMIN-NEW", sku).replace("Novo produto", name), csrf(ADMIN));
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(body(created).get("sku").asText()).isEqualTo(sku);
+        assertThat(body(created).get("name").asText()).isEqualTo(name);
+
+        HttpResult longSku = request("POST", "/api/admin/products", CREATE.replace("ADMIN-NEW", sku + "S"), csrf(ADMIN));
+        assertError(longSku, 400, "INVALID_REQUEST");
+        assertThat(body(longSku).get("fieldErrors").findValuesAsText("field")).containsExactly("sku");
+
+        HttpResult longName = request("PUT", "/api/admin/products/10",
+                UPDATE.replace("Produto revisado", name + "n"), csrf(ADMIN));
+        assertError(longName, 400, "INVALID_REQUEST");
+        assertThat(body(longName).get("fieldErrors").findValuesAsText("field")).containsExactly("name");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM shop.products", Long.class)).isEqualTo(5L);
+    }
+
+    @Test
+    public void acceptsMaximumPriceAndStockAndRejectsLargerValues() throws Exception {
+        HttpResult created = request("POST", "/api/admin/products", CREATE.replace("12.30", "99999999999999999.99")
+                .replace("\"stockQuantity\":5", "\"stockQuantity\":2147483647"), csrf(ADMIN));
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(created.body()).contains("\"price\":99999999999999999.99", "\"stockQuantity\":2147483647");
+
+        HttpResult price = request("POST", "/api/admin/products",
+                CREATE.replace("12.30", "100000000000000000.00"), csrf(ADMIN));
+        assertError(price, 400, "INVALID_REQUEST");
+        assertThat(body(price).get("fieldErrors").findValuesAsText("field")).containsExactly("price");
+        assertError(request("PATCH", "/api/admin/products/10/stock", "{\"stockQuantity\":2147483648}", csrf(ADMIN)),
+                400, "INVALID_REQUEST");
+        assertThat(jdbc.queryForObject("SELECT stock_quantity FROM shop.products WHERE id = 10", Integer.class))
+                .isEqualTo(12);
+    }
+
+    @Test
+    public void rejectsUnsupportedMethodsAndMediaTypesWithoutChanges() throws Exception {
+        HttpResult method = request("DELETE", "/api/admin/products/10", null, csrf(ADMIN));
+        assertThat(method.statusCode()).isEqualTo(405);
+        assertThat(method.header("Allow")).contains("PUT");
+        assertThat(method.body()).doesNotContain("org.springframework", "stackTrace");
+
+        HttpHeaders headers = csrf(ADMIN);
+        headers.set(HttpHeaders.CONTENT_TYPE, "text/plain");
+        HttpResult mediaType = request("PATCH", "/api/admin/products/10/stock", STOCK, headers);
+        assertThat(mediaType.statusCode()).isEqualTo(415);
+        assertThat(mediaType.body()).doesNotContain("org.springframework", "stackTrace");
+        assertOriginalProductsUnchanged();
+    }
+
+    @Test
+    @Parameters(method = "writeOperations")
+    public void treatsATrailingSlashAsTheSameAdministrativeResource(String method, String path, String payload)
+            throws Exception {
+        HttpResult response = request(method, path + "/", payload, csrf(ADMIN));
+
+        assertThat(response.statusCode()).isEqualTo(method.equals("POST") ? 201 : 200);
+        assertThat(body(response).size()).isEqualTo(6);
+        assertError(request(method, path + "/", payload, csrf(CUSTOMER)), 403, "FORBIDDEN");
     }
 
     @Test

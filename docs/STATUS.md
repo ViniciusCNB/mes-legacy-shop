@@ -1,5 +1,22 @@
 # Status
 
+## Reforço da suíte interna (22/12/2026)
+
+Branch `evolucao/origem-boot-2.1`. Só `OrdersIT` e `SecurityAdminIT` mudaram; aplicação, especificação, avaliador e protocolo v2 não foram alterados. A baseline 32537eb continua com a suíte anterior.
+
+| Verificação | Resultado |
+| --- | --- |
+| `mvnw -o -B -ntp clean verify` com Temurin 1.8.0_512, em cópia separada | BUILD SUCCESS; 142 testes, 0 falhas, erros ou skips (FoundationIT 1, CatalogIT 32, SecurityAdminIT 47, OrdersIT 62). |
+| Inventário (`tools/TestInventory.java`) | 52 métodos, 142 casos, 293 pontos de asserção, nenhum skip (antes: 39 / 123 / 230). |
+| Cobertura (JaCoCo) | 442/447 linhas (98,9%) e 48/50 ramos (96,0%), sem mudança. |
+| Varredura (`tools/LegacyScan.java`) | 189 ocorrências, sem mudança. |
+| Defeitos introduzidos em cópias descartáveis | A suíte nova detecta 8 de 8; a anterior, 1 de 8. |
+
+- **Cenários novos:** ordem de bloqueio em operações concorrentes com vários produtos; compra concorrente com atualização administrativa; limites válidos de itens, paginação, textos, preço e estoque; respostas 405 e 415; tipo de conteúdo JSON; barra final. Os casos inválidos de pedidos passam a conferir os campos de `fieldErrors`.
+- **Defeitos introduzidos:** dois na ordem de bloqueio, atualização administrativa sem bloqueio, campo de erro trocado, 415 convertido em 500, barra final desativada, limite de 99 itens e SKU de 63 caracteres. Foram escolhidos para as lacunas tratadas; não equivalem a um teste de mutação.
+- **Barra final:** os testes internos passam a fixá-la como comportamento da origem, mas a especificação continua sem defini-la. **Pendente:** decisão do autor sobre mantê-la nos testes.
+- **Pendente:** testes unitários e de camada; o avaliador externo não foi executado, porque a aplicação não mudou.
+
 ## Protocolo v2 — R7 (15/11/2026)
 
 - Decisões: prompt exige JUnit 5; barra final fora do contrato; teste de mutação não adotado agora.

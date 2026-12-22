@@ -1,6 +1,6 @@
 # Caracterização da origem — Java 8 / Spring Boot 2.1.18
 
-Data: 11/11/2026. Etapa R6 do [plano](PLANO.md). Descreve as características legadas presentes na origem reconstruída, onde estão, por que a migração para Java 17 / Spring Boot 3.5 precisa tratá-las e qual teste falha se forem tratadas errado. O critério de admissão é o P1 de [DECISOES.md](DECISOES.md). O [levantamento anterior](LEVANTAMENTO_LEGADO.md) descreve a baseline do piloto.
+Data: 11/11/2026; números da suíte atualizados em 22/12/2026. Etapa R6 do [plano](PLANO.md). Descreve as características legadas presentes na origem reconstruída, onde estão, por que a migração para Java 17 / Spring Boot 3.5 precisa tratá-las e qual teste falha se forem tratadas errado. O critério de admissão é o P1 de [DECISOES.md](DECISOES.md). O [levantamento anterior](LEVANTAMENTO_LEGADO.md) descreve a baseline do piloto.
 
 ## Resumo
 
@@ -10,8 +10,10 @@ Data: 11/11/2026. Etapa R6 do [plano](PLANO.md). Descreve as características le
 | Ocorrências | 96 | 189 |
 | Destinos do piloto (claude-01, codex-03) | 0 | — |
 | Código de produção (arquivos / linhas físicas) | 42 / 1.565 | 43 / 1.591 |
-| Testes internos (arquivos / linhas físicas) | 5 / 1.126 | 6 / 1.303 |
-| Testes internos (métodos / casos / pontos de asserção) | 39 / 123 / 230 | 39 / 123 / 230 |
+| Testes internos (arquivos / linhas físicas) | 5 / 1.126 | 6 / 1.579 |
+| Testes internos (métodos / casos / pontos de asserção) | 39 / 123 / 230 | 52 / 142 / 293 |
+
+A baseline do protocolo v2 (32537eb) tem a suíte anterior ao reforço de 22/12/2026: 39 métodos, 123 casos e 230 pontos de asserção, em 1.303 linhas físicas. O código de produção é o mesmo.
 
 Contagens geradas por `java tools/LegacyScan.java <raiz>` e `java tools/SourceMetrics.java` (JDK 17); inventário da suíte por `tools/TestInventory.java`. Na origem, o legado aparece no código de produção, na configuração, no build e na suíte de testes.
 
@@ -36,7 +38,7 @@ A coluna "Verificado" indica como a quebra foi confirmada nos artefatos do Boot 
 | M11 | Parent `2.1.18.RELEASE` | `pom.xml` | Quebra | É o objeto da migração | — | — | — |
 | M12 | JUnit 4 (`org.junit.Test`, `@Rule`, `@ClassRule`, `@After`, `@RunWith`) | 4 classes de teste | Quebra | O starter de testes traz só a JUnit Platform; testes JUnit 4 não executam sem o motor vintage. Com `failIfNoTests=true`, o Failsafe falha | Comportamento do Boot desde 2.4 | Build (`failIfNoTests`) e inventário | Boot 2.4 release notes; guia de migração do JUnit 5 |
 | M13 | `SpringRunner`, `SpringClassRule`, `SpringMethodRule` | 4 classes de teste | Quebra | Integração JUnit 4 do Spring TestContext | Idem M12 | Idem M12 | Idem M12 |
-| M14 | JUnitParams (`JUnitParamsRunner`, `@Parameters`) | `pom.xml` e 3 classes de teste | Quebra | Sem suporte à JUnit Platform; passa a ser `@ParameterizedTest` | Idem M12 | Idem M12; inventário confere os 123 casos | Guia de migração do JUnit 5 |
+| M14 | JUnitParams (`JUnitParamsRunner`, `@Parameters`) | `pom.xml` e 3 classes de teste | Quebra | Sem suporte à JUnit Platform; passa a ser `@ParameterizedTest` | Idem M12 | Idem M12; inventário confere os 142 casos | Guia de migração do JUnit 5 |
 | M15 | Contêiner Testcontainers como `@ClassRule` | 4 classes de teste | Obsoleto | Substituído por `@Testcontainers`/`@Container` (JUnit 5) ou `@ServiceConnection` | Testcontainers 1.21.4 ainda tem regras JUnit 4 | Varredura | Documentação do Testcontainers |
 | M16 | `ConfigFileApplicationContextInitializer` | `CatalogIT` | Quebra | Removido; passa a ser `ConfigDataApplicationContextInitializer` | Classe ausente do `spring-boot-test` 3.5.16 | `CatalogIT` (não compila) | Boot 2.4 release notes; Boot 3.0 Migration Guide |
 | M17 | `org.springframework.boot.web.server.LocalServerPort` | `SecurityAdminIT`, `OrdersIT` | Quebra | Removido do pacote antigo; existe só em `org.springframework.boot.test.web.server` | Classe só no novo pacote no 3.5.16 | Não compila | Boot 2.7 release notes; Boot 3.0 Migration Guide |
@@ -49,12 +51,12 @@ As fontes oficiais citadas devem ser conferidas antes de entrar no texto da diss
 
 | Comportamento | Situação na origem | Cobertura |
 | --- | --- | --- |
-| Barra final nas rotas (Spring MVC 6 deixa de casar `/rota/`) | 7 rotas aceitam barra final, igual à baseline do piloto | Só o roteiro de sondagem. Decisão no R7 |
+| Barra final nas rotas (Spring MVC 6 deixa de casar `/rota/`) | 7 rotas aceitam barra final, igual à baseline do piloto | `OrdersIT` e `SecurityAdminIT` (as 7 rotas) e roteiro de sondagem. Fora da especificação e do avaliador |
 | Mapeamento de `Instant` no Hibernate 6 (`TIMESTAMP_UTC`) | `created_at`/`cancelled_at` em `timestamptz`, `hibernate.jdbc.time_zone=UTC` | `OrdersIT` (filtros nos limites exatos de tempo) e avaliador |
 | Formato do token CSRF e renovação do cookie | Token igual ao cookie; renovado após escrita autenticada | Testes de CSRF e roteiro de sondagem |
 
 ## Como a evidência é usada
 
 1. **Antes da migração:** esta tabela e a varredura mostram o legado na origem.
-2. **Depois da migração:** a varredura no destino mostra o que foi removido e o que restou; o inventário mostra que os 39 métodos e 123 casos foram preservados, sem skips e sem perda de asserções; o avaliador externo e o roteiro de sondagem mostram o comportamento.
+2. **Depois da migração:** a varredura no destino mostra o que foi removido e o que restou; o inventário mostra que os 52 métodos e 142 casos foram preservados, sem skips e sem perda de asserções; o avaliador externo e o roteiro de sondagem mostram o comportamento.
 3. **Leitura conjunta:** uma migração que só adiciona o motor vintage do JUnit 4 passa nos testes, mas mantém M12 a M14 na varredura. Uma que remove testes ou asserções passa na varredura, mas aparece no inventário.

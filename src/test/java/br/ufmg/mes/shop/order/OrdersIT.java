@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,6 +38,7 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
@@ -58,6 +60,7 @@ public class OrdersIT {
     private static final String BOB = "bob@test.local";
     private static final String ADMIN = "admin@test.local";
     private static final String ONE = "{\"items\":[{\"productId\":10,\"quantity\":1}]}";
+    private static final String LOCK_PRODUCT_10 = "SELECT id FROM shop.products WHERE id = 10 FOR UPDATE";
 
     @ClassRule
     public static final PostgreSQLContainer<?> POSTGRES = PostgresTestDatabase.create("orders_test");
@@ -139,32 +142,36 @@ public class OrdersIT {
 
     @Test
     @Parameters(method = "invalidBodies")
-    public void rejectsInvalidInputWithoutCreatingOrdersOrChangingStock(String payload) throws Exception {
-        error(write(ALICE, "/api/orders", payload), 400, "INVALID_REQUEST");
+    public void rejectsInvalidInputWithoutCreatingOrdersOrChangingStock(String payload, String fields)
+            throws Exception {
+        HttpResult response = write(ALICE, "/api/orders", payload);
+        error(response, 400, "INVALID_REQUEST");
+        assertFieldErrors(response, fields);
         unchanged();
     }
 
     @SuppressWarnings("unused")
     private Object[] invalidBodies() {
         return new Object[] {
-                new Object[] {"{}"},
-                new Object[] {"{\"items\":null}"},
-                new Object[] {"{\"items\":[]}"},
-                new Object[] {"{\"items\":[null]}"},
-                new Object[] {"{\"items\":[{}]}"},
-                new Object[] {"{\"items\":[{\"productId\":0,\"quantity\":1}]}"},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":0}]}"},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":-1}]}"},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":1.5}]}"},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":\"1\"}]}"},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":2147483648}]}"},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":1,\"unitPrice\":0.01}]}"},
-                new Object[] {ONE.replace("]}", "],\"customerId\":3}")},
-                new Object[] {ONE.replace("]}", "],\"total\":0.01}")},
-                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":1},{\"productId\":10,\"quantity\":1}]}"},
+                new Object[] {"{}", "items"},
+                new Object[] {"{\"items\":null}", "items"},
+                new Object[] {"{\"items\":[]}", "items"},
+                new Object[] {"{\"items\":[null]}", "items[0]"},
+                new Object[] {"{\"items\":[{}]}", "items[0].productId,items[0].quantity"},
+                new Object[] {"{\"items\":[{\"productId\":0,\"quantity\":1}]}", "items[0].productId"},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":0}]}", "items[0].quantity"},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":-1}]}", "items[0].quantity"},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":1.5}]}", null},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":\"1\"}]}", null},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":2147483648}]}", null},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":1,\"unitPrice\":0.01}]}", null},
+                new Object[] {ONE.replace("]}", "],\"customerId\":3}"), null},
+                new Object[] {ONE.replace("]}", "],\"total\":0.01}"), null},
+                new Object[] {"{\"items\":[{\"productId\":10,\"quantity\":1},{\"productId\":10,\"quantity\":1}]}",
+                        "items"},
                 new Object[] {"{\"items\":[" + String.join("", Collections.nCopies(100,
-                        "{\"productId\":10,\"quantity\":1},")) + "{\"productId\":10,\"quantity\":1}]}"},
-                new Object[] {"{"}
+                        "{\"productId\":10,\"quantity\":1},")) + "{\"productId\":10,\"quantity\":1}]}", "items"},
+                new Object[] {"{", null}
         };
     }
 
@@ -282,6 +289,72 @@ public class OrdersIT {
     }
 
     @Test
+    public void purchasesWithOppositeItemOrdersLockProductsByAscendingId() throws Exception {
+        List<HttpResult> responses = contend(LOCK_PRODUCT_10,
+                writer(ALICE, "POST", "/api/orders",
+                        "{\"items\":[{\"productId\":30,\"quantity\":1},{\"productId\":10,\"quantity\":2}]}"),
+                writer(BOB, "POST", "/api/orders",
+                        "{\"items\":[{\"productId\":10,\"quantity\":3},{\"productId\":30,\"quantity\":2}]}"),
+                () -> assertUnlocked("products", 30));
+
+        assertThat(responses).extracting(HttpResult::statusCode).containsExactly(201, 201);
+        assertThat(body(responses.get(0)).get("total").decimalValue()).isEqualByComparingTo("79.70");
+        assertThat(body(responses.get(1)).get("total").decimalValue()).isEqualByComparingTo("139.50");
+        assertThat(stock(10)).isEqualTo(7);
+        assertThat(stock(30)).isEqualTo(2);
+        assertThat(countOrders()).isEqualTo(2);
+    }
+
+    @Test
+    public void cancellationAndPurchaseSharingProductsLockThemByAscendingId() throws Exception {
+        long id = create(ALICE, "{\"items\":[{\"productId\":30,\"quantity\":4},{\"productId\":10,\"quantity\":2}]}")
+                .get("id").asLong();
+
+        List<HttpResult> responses = contend(LOCK_PRODUCT_10,
+                writer(ALICE, "POST", "/api/orders/" + id + "/cancel", null),
+                writer(BOB, "POST", "/api/orders",
+                        "{\"items\":[{\"productId\":30,\"quantity\":5},{\"productId\":10,\"quantity\":1}]}"),
+                () -> assertUnlocked("products", 30));
+
+        assertThat(responses).extracting(HttpResult::statusCode).containsExactly(200, 201);
+        assertThat(stock(10)).isEqualTo(11);
+        assertThat(stock(30)).isZero();
+    }
+
+    @Test
+    public void administrativeUpdateWaitingForAPurchaseKeepsTheStockDecrease() throws Exception {
+        List<HttpResult> responses = contend(LOCK_PRODUCT_10,
+                writer(ALICE, "POST", "/api/orders", ONE),
+                writer(ADMIN, "PUT", "/api/admin/products/10",
+                        "{\"name\":\"Reajustado\",\"price\":25.00,\"active\":true}"),
+                () -> { });
+
+        assertThat(responses).extracting(HttpResult::statusCode).containsExactly(201, 200);
+        assertThat(body(responses.get(0)).get("total").decimalValue()).isEqualByComparingTo("19.90");
+        assertThat(body(responses.get(1)).get("stockQuantity").asInt()).isEqualTo(11);
+        assertThat(stock(10)).isEqualTo(11);
+    }
+
+    @Test
+    public void purchaseWaitingForAnAdministrativeUpdateUsesTheNewPriceAndStock() throws Exception {
+        List<HttpResult> responses = contend(LOCK_PRODUCT_10,
+                writer(ADMIN, "PATCH", "/api/admin/products/10/stock", "{\"stockQuantity\":50}"),
+                writer(ALICE, "POST", "/api/orders", ONE),
+                () -> { });
+        assertThat(responses).extracting(HttpResult::statusCode).containsExactly(200, 201);
+        assertThat(stock(10)).isEqualTo(49);
+
+        responses = contend(LOCK_PRODUCT_10,
+                writer(ADMIN, "PUT", "/api/admin/products/10",
+                        "{\"name\":\"Reajustado\",\"price\":25.00,\"active\":true}"),
+                writer(ALICE, "POST", "/api/orders", ONE),
+                () -> { });
+        assertThat(responses).extracting(HttpResult::statusCode).containsExactly(200, 201);
+        assertThat(body(responses.get(1)).get("total").decimalValue()).isEqualByComparingTo("25.00");
+        assertThat(stock(10)).isEqualTo(48);
+    }
+
+    @Test
     public void filtersPagesAndSummarizesNonCancelledOrdersAtExactTimeBoundaries() throws Exception {
         long first = create(ALICE, ONE.replace("\"quantity\":1", "\"quantity\":2")).get("id").asLong();
         long second = create(BOB, "{\"items\":[{\"productId\":30,\"quantity\":1}]}").get("id").asLong();
@@ -336,24 +409,27 @@ public class OrdersIT {
 
     @Test
     @Parameters(method = "invalidQueries")
-    public void rejectsInvalidQueryParameters(String path) throws Exception {
-        error(get(path.startsWith("/api/admin") ? ADMIN : ALICE, path), 400, "INVALID_REQUEST");
+    public void rejectsInvalidQueryParameters(String path, String field) throws Exception {
+        HttpResult response = get(path.startsWith("/api/admin") ? ADMIN : ALICE, path);
+        error(response, 400, "INVALID_REQUEST");
+        assertFieldErrors(response, field);
     }
 
     @SuppressWarnings("unused")
     private Object[] invalidQueries() {
         return new Object[] {
-                new Object[] {"/api/orders?page=-1"},
-                new Object[] {"/api/orders?size=101"},
-                new Object[] {"/api/orders?page=1000001"},
-                new Object[] {"/api/orders/0"},
-                new Object[] {"/api/orders/abc"},
-                new Object[] {"/api/admin/orders?status=PAID"},
-                new Object[] {"/api/admin/orders?customerId=0"},
-                new Object[] {"/api/admin/orders?start=yesterday"},
-                new Object[] {"/api/admin/reports/orders?end=2026-01-01"},
-                new Object[] {"/api/admin/orders?start=2026-01-02T00:00:00Z&end=2026-01-01T00:00:00Z"},
-                new Object[] {"/api/admin/reports/orders?start=2026-01-01T00:00:00Z&end=2026-01-01T00:00:00Z"}
+                new Object[] {"/api/orders?page=-1", "page"},
+                new Object[] {"/api/orders?size=101", "size"},
+                new Object[] {"/api/orders?page=1000001", "page"},
+                new Object[] {"/api/orders/0", "id"},
+                new Object[] {"/api/orders/abc", "id"},
+                new Object[] {"/api/admin/orders?status=PAID", "status"},
+                new Object[] {"/api/admin/orders?customerId=0", "customerId"},
+                new Object[] {"/api/admin/orders?start=yesterday", "start"},
+                new Object[] {"/api/admin/reports/orders?end=2026-01-01", "end"},
+                new Object[] {"/api/admin/orders?start=2026-01-02T00:00:00Z&end=2026-01-01T00:00:00Z", "end"},
+                new Object[] {"/api/admin/reports/orders?start=2026-01-01T00:00:00Z&end=2026-01-01T00:00:00Z",
+                        "end"}
         };
     }
 
@@ -366,6 +442,74 @@ public class OrdersIT {
         assertThat(order.get("total").decimalValue()).isEqualByComparingTo(expected);
         assertThat(jdbc.queryForObject("SELECT total FROM shop.purchase_orders", BigDecimal.class)).isEqualTo(expected);
         assertThat(stock(10)).isZero();
+    }
+
+    @Test
+    public void acceptsTheMaximumNumberOfItems() throws Exception {
+        jdbc.update("INSERT INTO shop.products (id, sku, name, price, stock_quantity, active) "
+                + "SELECT n, 'BULK-' || n, 'Produto ' || n, 1.01, 1, true FROM generate_series(1001, 1100) AS n");
+        StringBuilder items = new StringBuilder();
+        for (int id = 1100; id > 1000; id--) {
+            items.append(items.length() == 0 ? "" : ",").append("{\"productId\":").append(id).append(",\"quantity\":1}");
+        }
+
+        JsonNode order = create(ALICE, "{\"items\":[" + items + "]}");
+
+        assertThat(order.get("items")).hasSize(100);
+        assertThat(order.get("total").decimalValue()).isEqualByComparingTo("101.00");
+        assertThat(jdbc.queryForObject("SELECT sum(stock_quantity) FROM shop.products WHERE id > 1000", Long.class))
+                .isZero();
+    }
+
+    @Test
+    @Parameters({"page=0&size=1, 0, 1", "page=1000000&size=100, 1000000, 100"})
+    public void acceptsPaginationLimits(String query, int page, int size) throws Exception {
+        create(ALICE, ONE);
+
+        for (JsonNode orders : Arrays.asList(body(get(ALICE, "/api/orders?" + query)),
+                body(get(ADMIN, "/api/admin/orders?" + query)))) {
+            assertThat(orders.get("page").asInt()).isEqualTo(page);
+            assertThat(orders.get("size").asInt()).isEqualTo(size);
+            assertThat(orders.get("totalElements").asLong()).isEqualTo(1);
+            assertThat(orders.get("content")).hasSize(page == 0 ? 1 : 0);
+        }
+    }
+
+    @Test
+    public void rejectsUnsupportedMediaTypeWithoutCreatingOrders() throws Exception {
+        HttpHeaders headers = csrf(ALICE);
+        headers.set(HttpHeaders.CONTENT_TYPE, "text/plain");
+
+        HttpResult response = request("POST", "/api/orders", ONE, headers);
+
+        assertThat(response.statusCode()).isEqualTo(415);
+        assertThat(response.body()).doesNotContain("org.springframework", "stackTrace");
+        unchanged();
+    }
+
+    @Test
+    public void representsSuccessAndErrorsAsJson() throws Exception {
+        long id = create(ALICE, ONE).get("id").asLong();
+
+        assertJson(get(ALICE, "/api/orders/" + id));
+        assertJson(get(ALICE, "/api/orders/999"));
+        assertJson(get(ALICE, "/api/orders/abc"));
+        assertJson(get(ALICE, "/api/admin/orders"));
+        assertJson(request("GET", "/api/orders", null, new HttpHeaders()));
+    }
+
+    @Test
+    @Parameters({"alice@test.local, /api/products", "alice@test.local, /api/orders",
+            "admin@test.local, /api/admin/orders", "admin@test.local, /api/admin/reports/orders"})
+    public void treatsATrailingSlashAsTheSameCollection(String email, String path) throws Exception {
+        create(ALICE, ONE);
+
+        HttpResult expected = get(email, path);
+        HttpResult actual = get(email, path + "/");
+
+        assertThat(expected.statusCode()).isEqualTo(200);
+        assertThat(actual.statusCode()).isEqualTo(200);
+        assertThat(body(actual)).isEqualTo(body(expected));
     }
 
     @Test
@@ -432,6 +576,55 @@ public class OrdersIT {
         }
     }
 
+    /**
+     * Runs two writes that queue, in the given order, for the row held by lockSql.
+     */
+    private List<HttpResult> contend(String lockSql, Callable<HttpResult> first, Callable<HttpResult> second,
+                                     Runnable whileBothWait) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try (Connection held = dataSource.getConnection()) {
+            held.setAutoCommit(false);
+            try {
+                try (PreparedStatement lock = held.prepareStatement(lockSql)) {
+                    lock.execute();
+                }
+                Future<HttpResult> a = executor.submit(first);
+                awaitLockWaiters(1);
+                Future<HttpResult> b = executor.submit(second);
+                awaitLockWaiters(2);
+                whileBothWait.run();
+                held.commit();
+                return Arrays.asList(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS));
+            } finally {
+                held.rollback();
+            }
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    private void awaitLockWaiters(int expected) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long waiting;
+        do {
+            waiting = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity "
+                    + "WHERE datname = current_database() AND wait_event_type = 'Lock'", Long.class);
+            if (waiting < expected) { Thread.sleep(20); }
+        } while (waiting < expected && System.nanoTime() < deadline);
+        assertThat(waiting).as("HTTP transactions waiting for a database lock").isEqualTo(expected);
+    }
+
+    private void assertUnlocked(String table, long id) {
+        assertThat(jdbc.queryForList("SELECT id FROM shop." + table + " WHERE id = ? FOR UPDATE SKIP LOCKED",
+                Long.class, id)).as(table + " " + id + " must not be locked yet").containsExactly(id);
+    }
+
+    private Callable<HttpResult> writer(String email, String method, String path, String payload) throws Exception {
+        HttpHeaders headers = csrf(email);
+        return () -> request(method, path, payload, headers);
+    }
+
     private JsonNode create(String email, String payload) throws Exception {
         HttpResult response = write(email, "/api/orders", payload);
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
@@ -482,6 +675,23 @@ public class OrdersIT {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
         assertThat(body(response).get("code").asText()).isEqualTo(code);
         assertThat(response.body()).doesNotContain("password_hash", "$2a$", "org.springframework", "stackTrace");
+    }
+
+    private void assertFieldErrors(HttpResult response, String fields) throws IOException {
+        JsonNode errors = body(response).get("fieldErrors");
+        if (fields == null) {
+            assertThat(errors).isNull();
+            return;
+        }
+        assertThat(errors).as(response.body()).isNotNull();
+        assertThat(errors.findValuesAsText("field")).containsExactly(fields.split(","));
+        assertThat(errors.findValuesAsText("message")).doesNotContain("");
+    }
+
+    private void assertJson(HttpResult response) throws IOException {
+        assertThat(MediaType.parseMediaType(response.header("Content-Type"))
+                .isCompatibleWith(MediaType.APPLICATION_JSON)).as(response.header("Content-Type")).isTrue();
+        assertThat(body(response).isObject()).isTrue();
     }
 
     private int stock(long id) {
