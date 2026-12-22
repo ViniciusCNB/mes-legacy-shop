@@ -1,10 +1,20 @@
 package br.ufmg.mes.shop.security;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+
+import br.ufmg.mes.shop.order.OrderFilter;
+import br.ufmg.mes.shop.order.OrderService;
+import br.ufmg.mes.shop.product.ProductAdminService;
 import br.ufmg.mes.shop.support.HttpResult;
 import br.ufmg.mes.shop.support.PostgresTestDatabase;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -15,6 +25,7 @@ import org.apache.http.client.CookieStore;
 import org.apache.http.impl.client.BasicCookieStore;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.After;
 import org.junit.ClassRule;
 import org.junit.Rule;
@@ -28,6 +39,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
@@ -35,8 +52,13 @@ import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.junit4.rules.SpringClassRule;
 import org.springframework.test.context.junit4.rules.SpringMethodRule;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @RunWith(JUnitParamsRunner.class)
 @ActiveProfiles("test")
@@ -81,11 +103,21 @@ public class SecurityAdminIT {
     @Autowired
     private PasswordEncoder passwords;
 
+    @Autowired
+    private UserDetailsService users;
+
+    @Autowired
+    private ProductAdminService adminProducts;
+
+    @Autowired
+    private OrderService orders;
+
     private final CloseableHttpClient client = HttpClients.custom()
             .disableRedirectHandling().disableCookieManagement().build();
 
     @After
     public void closeClient() throws IOException {
+        SecurityContextHolder.clearContext();
         client.close();
     }
 
@@ -191,7 +223,8 @@ public class SecurityAdminIT {
         HttpResult created = request("POST", "/api/admin/products", CREATE, csrf(ADMIN));
         assertThat(created.statusCode()).isEqualTo(201);
         JsonNode product = body(created);
-        assertThat(product.size()).isEqualTo(6);
+        assertThat(product.size()).isEqualTo(7);
+        assertThat(product.get("description").isNull()).isTrue();
         long id = product.get("id").asLong();
         assertThat(product.get("sku").asText()).isEqualTo("ADMIN-NEW");
         assertThat(product.get("name").asText()).isEqualTo("Novo produto");
@@ -227,6 +260,102 @@ public class SecurityAdminIT {
         assertThat(visible.get("name").asText()).isEqualTo("Produto revisado");
         assertThat(visible.get("price").decimalValue()).isEqualByComparingTo("20.50");
         assertThat(visible.get("stockQuantity").asInt()).isZero();
+    }
+
+    @Test
+    public void definesReplacesAndRemovesTheProductDescription() throws Exception {
+        String longest = String.join("", Collections.nCopies(2000, "d"));
+        HttpResult created = request("POST", "/api/admin/products",
+                describe(CREATE, "\"Edição especial\\n<b>&\""), csrf(ADMIN));
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(body(created).get("description").asText()).isEqualTo("Edição especial\n<b>&");
+        long id = body(created).get("id").asLong();
+
+        HttpResult replaced = request("PUT", "/api/admin/products/" + id,
+                describe(UPDATE, "\"" + longest + "\""), csrf(ADMIN));
+        assertThat(replaced.statusCode()).isEqualTo(200);
+        assertThat(body(replaced).get("description").asText()).isEqualTo(longest);
+        assertThat(body(request("PATCH", "/api/admin/products/" + id + "/stock", STOCK, csrf(ADMIN)))
+                .get("description").asText()).isEqualTo(longest);
+
+        HttpResult removed = request("PUT", "/api/admin/products/" + id, UPDATE, csrf(ADMIN));
+        assertThat(removed.statusCode()).isEqualTo(200);
+        assertThat(body(removed).get("description").isNull()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT description FROM shop.products WHERE id = ?", String.class, id))
+                .isNull();
+    }
+
+    @Test
+    public void exportsTheWholeCatalogAsXml() throws Exception {
+        jdbc.update("UPDATE shop.products SET description = ? WHERE id = 10", "Edição <b>&\u0001 \"única\"");
+
+        HttpResult response = request("GET", "/api/admin/products/export", null, credentials(ADMIN, PASSWORD));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.header("Content-Type")).startsWith("application/xml");
+        assertThat(response.header("Content-Disposition")).isEqualTo("attachment; filename=\"catalog.xml\"");
+        Element catalog = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new InputSource(new StringReader(response.body()))).getDocumentElement();
+        assertThat(catalog.getTagName()).isEqualTo("catalog");
+        NodeList exported = catalog.getChildNodes();
+        assertThat(exported.getLength()).isEqualTo(4);
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < exported.getLength(); i++) {
+            assertThat(exported.item(i).getNodeName()).isEqualTo("product");
+            ids.add(((Element) exported.item(i)).getAttribute("id"));
+        }
+        assertThat(ids).containsExactly("10", "20", "30", "40");
+        assertThat(children(exported.item(0))).containsExactly("sku=CATALOG-10", "name=Primeiro produto",
+                "description=Edição <b>& \"única\"", "price=19.90", "stockQuantity=12", "active=true");
+        assertThat(children(exported.item(1))).contains("sku=HIDDEN-20", "active=false")
+                .noneMatch(child -> child.startsWith("description="));
+    }
+
+    private static List<String> children(Node product) {
+        List<String> values = new ArrayList<>();
+        for (Node child = product.getFirstChild(); child != null; child = child.getNextSibling()) {
+            values.add(child.getNodeName() + "=" + child.getTextContent());
+        }
+        return values;
+    }
+
+    @Test
+    public void restrictsTheCatalogExportToAdministrators() throws Exception {
+        assertError(request("GET", "/api/admin/products/export", null, credentials(CUSTOMER, PASSWORD)),
+                403, "FORBIDDEN");
+        assertError(request("GET", "/api/admin/products/export", null, new HttpHeaders()),
+                401, "AUTHENTICATION_REQUIRED");
+    }
+
+    @Test
+    public void protectsAdministrativeServicesBeyondTheRoutes() {
+        List<ThrowingCallable> operations = Arrays.asList(
+                () -> adminProducts.create(null), () -> adminProducts.update(10, null),
+                () -> adminProducts.setStock(10, null), () -> adminProducts.export(),
+                () -> orders.list(null, 0, 20), () -> orders.summary(null));
+
+        for (ThrowingCallable operation : operations) {
+            SecurityContextHolder.clearContext();
+            assertThatThrownBy(operation).isInstanceOf(AuthenticationCredentialsNotFoundException.class);
+            authenticate(CUSTOMER);
+            assertThatThrownBy(operation).isInstanceOf(AccessDeniedException.class);
+        }
+        assertThat(orders.own(CUSTOMER, 0, 20).getTotalElements()).isZero();
+
+        authenticate(ADMIN);
+        assertThat(adminProducts.export().getProducts()).hasSize(4);
+        assertThat(orders.list(new OrderFilter(null, null, null, null), 0, 20).getTotalElements()).isZero();
+        assertThat(orders.summary(new OrderFilter(null, null, null, null)).getOrderCount()).isZero();
+    }
+
+    private void authenticate(String email) {
+        UserDetails user = users.loadUserByUsername(email);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities()));
+    }
+
+    private static String describe(String payload, String description) {
+        return payload.replaceFirst("}$", Matcher.quoteReplacement(",\"description\":" + description + "}"));
     }
 
     @Test
@@ -286,6 +415,10 @@ public class SecurityAdminIT {
                         CREATE.replace("\"name\":\"Novo produto\"", "\"name\":123"), null},
                 new Object[] {"POST", "/api/admin/products",
                         CREATE.replace("\"active\":true", "\"active\":\"true\""), null},
+                new Object[] {"POST", "/api/admin/products", describe(CREATE, "\"\""), "description"},
+                new Object[] {"POST", "/api/admin/products", describe(CREATE, "123"), null},
+                new Object[] {"PUT", "/api/admin/products/10",
+                        describe(UPDATE, "\"" + String.join("", Collections.nCopies(2001, "d")) + "\""), "description"},
                 new Object[] {"POST", "/api/admin/products", "{", null},
                 new Object[] {"PUT", "/api/admin/products/10", UPDATE.replace("Produto revisado", " "), "name"},
                 new Object[] {"PUT", "/api/admin/products/10", UPDATE.replace("}", ",\"sku\":\"OTHER\"}"), null},
@@ -359,7 +492,7 @@ public class SecurityAdminIT {
         HttpResult response = request(method, path + "/", payload, csrf(ADMIN));
 
         assertThat(response.statusCode()).isEqualTo(method.equals("POST") ? 201 : 200);
-        assertThat(body(response).size()).isEqualTo(6);
+        assertThat(body(response).size()).isEqualTo(7);
         assertError(request(method, path + "/", payload, csrf(CUSTOMER)), 403, "FORBIDDEN");
     }
 

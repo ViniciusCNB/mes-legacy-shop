@@ -1,7 +1,10 @@
 package br.ufmg.mes.shop.product;
 
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 import javax.validation.ConstraintViolationException;
 
@@ -23,6 +26,8 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -109,12 +114,60 @@ public class CatalogIT {
     @Test
     public void returnsOnlyThePublicProductFields() {
         JsonNode product = get("/api/products/10");
-        assertThat(product.size()).isEqualTo(5);
+        assertThat(product.size()).isEqualTo(6);
         assertThat(product.get("id").asLong()).isEqualTo(10);
         assertThat(product.get("sku").asText()).isEqualTo("CATALOG-10");
         assertThat(product.get("name").asText()).isEqualTo("Primeiro produto");
         assertThat(product.get("price").decimalValue()).isEqualByComparingTo("19.90");
         assertThat(product.get("stockQuantity").asInt()).isEqualTo(12);
+        assertThat(product.get("description").isNull()).isTrue();
+    }
+
+    @Test
+    public void persistsAndPublishesDescriptionsAsText() {
+        String description = String.join("", Collections.nCopies(400, "Ação\n"));
+        Product product = new Product("DESCRIBED", "Produto descrito", BigDecimal.ONE, 1, true);
+        product.setDescription(description);
+        long id = products.saveAndFlush(product).getId();
+
+        assertThat(description).hasSize(2000);
+        assertThat(products.findById(id).get().getDescription()).isEqualTo(description);
+        assertThat(get("/api/products/" + id).get("description").asText()).isEqualTo(description);
+        assertThat(jdbc.queryForObject("SELECT description FROM shop.products WHERE id = ?", String.class, id))
+                .isEqualTo(description);
+        assertThat(get("/api/products").get("content").findValuesAsText("description")).contains(description);
+    }
+
+    @Test
+    @Parameters({"0", "2001"})
+    public void enforcesTheDescriptionLengthInTheEntityAndInTheDatabase(int length) {
+        String description = String.join("", Collections.nCopies(length, "d"));
+        Product product = new Product("DESCRIBED", "Produto", BigDecimal.ONE, 0, true);
+        product.setDescription(description);
+        assertThatThrownBy(() -> products.saveAndFlush(product)).isInstanceOf(ConstraintViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("UPDATE shop.products SET description = ? WHERE id = 10", description))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("products_description_length");
+    }
+
+    @Test
+    public void identifiesEveryResponseHandledByTheApi() {
+        Set<String> ids = new HashSet<>();
+        for (String path : new String[] {"/api/products", "/api/products/10", "/api/products/999", "/api/products/abc"}) {
+            ids.add(requestId(http.getForEntity(path, String.class)));
+        }
+        ResponseEntity<String> notAcceptable = http.exchange(
+                RequestEntity.get(URI.create("/api/products")).accept(MediaType.APPLICATION_PDF).build(), String.class);
+        assertThat(notAcceptable.getStatusCode()).isEqualTo(HttpStatus.NOT_ACCEPTABLE);
+        ids.add(requestId(notAcceptable));
+        assertThat(ids).hasSize(5);
+    }
+
+    private static String requestId(ResponseEntity<String> response) {
+        assertThat(response.getHeaders().get("X-Request-Id")).hasSize(1);
+        String id = response.getHeaders().getFirst("X-Request-Id");
+        assertThat(id).matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+        return id;
     }
 
     @Test

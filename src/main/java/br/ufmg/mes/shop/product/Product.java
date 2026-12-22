@@ -15,6 +15,8 @@ import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Size;
 
+import org.hibernate.annotations.Type;
+
 @Entity
 @Table(name = "products")
 public class Product {
@@ -32,6 +34,10 @@ public class Product {
     @Size(max = 160)
     @Column(nullable = false, length = 160)
     private String name;
+
+    @Size(min = 1, max = 2000)
+    @Type(type = "text")
+    private String description;
 
     @NotNull
     @DecimalMin("0.01")
@@ -63,6 +69,10 @@ public class Product {
         this.active = active;
     }
 
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
     public void setStockQuantity(int stockQuantity) {
         this.stockQuantity = stockQuantity;
     }
@@ -77,6 +87,10 @@ public class Product {
 
     public String getName() {
         return name;
+    }
+
+    public String getDescription() {
+        return description;
     }
 
     public BigDecimal getPrice() {

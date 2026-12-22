@@ -77,7 +77,7 @@ test "$ready" = true || { echo 'Saúde não ficou UP em 90s.' >&2; exit 1; }
   printf 'sourceCommit=%s\n' "$(git rev-parse HEAD)"
   printf 'sourceDirty=%s\n' "$(test -z "$(git status --porcelain)" && echo false || echo true)"
   if [ -f evaluation/SNAPSHOT.sha256 ]; then sha256sum evaluation/SNAPSHOT.sha256; fi
-  printf 'evaluatorVersion=1.1.0\napplicationJar=%s\n' "$app_jar"
+  printf 'evaluatorVersion=1.2.0\napplicationJar=%s\n' "$app_jar"
   sha256sum "$app_jar"
 } > "$artifacts/run.txt"
 evaluation_started=true

@@ -196,3 +196,18 @@ Escolhas de implementação do R7:
 | Gerador do pacote com commit obrigatório | `-Baseline` exige o commit completo revisado; a saída padrão passa a `.experiment-local/input-v2`. Protocolo `mes-boot35-v2`, origem Java 8 / Boot 2.1.18.RELEASE no manifesto. |
 | Entrada do agente reescrita | `experiments/input/` descreve o estado atual (Java 8 / Boot 2.1) e remete as versões de destino ao prompt. Sem menção a marcadores, caracterização ou resultados do piloto. |
 | Ressalvas de atribuição retiradas da especificação | As frases removidas não faziam parte do contrato; o gerador já as excluía do pacote. Exige novo snapshot do avaliador. |
+
+## Recursos complementares da origem — 22/12/2026
+
+Escolha do autor: ampliar a origem com cinco recursos típicos de aplicações Spring Boot 2.1 que ela não representava, sob o critério P1. O contrato HTTP cresce; as regras existentes não mudam. A baseline 32537eb e o protocolo v2 ficam preservados como registro.
+
+| Escolha | Justificativa |
+| --- | --- |
+| Testes unitários com Mockito e de camada com `@WebMvcTest`/`@MockBean` | Forma documentada no Boot 2.1. Complementam a integração, que continua com PostgreSQL e usuários reais. Em `ProductControllerTest`, o serviço de usuários é substituído só para o contexto iniciar: as rotas testadas são públicas e nenhum usuário é simulado. |
+| Descrição em `TEXT` com `@Type(type = "text")` | Forma usual de mapear texto longo no PostgreSQL com Hibernate 5; `@Lob` em `String` usaria *large objects*. Campo opcional, para não invalidar produtos existentes. Limite de 2.000 caracteres na API, na entidade e no banco. |
+| PUT sem description remove a descrição | O corpo do PUT já era completo; manter o valor anterior criaria uma atualização parcial implícita. |
+| Exportação em XML com JAXB | O Java 8 traz o JAXB, e o Spring MVC converte a classe anotada sem código adicional. Exportação síncrona e sem paginação, adequada ao volume do estudo. Caracteres inválidos no XML 1.0 são omitidos para o arquivo ser sempre legível. |
+| `@PreAuthorize` nos serviços administrativos | Segunda verificação além das regras por URL. Os testes autenticam com usuários do banco. A listagem de todos os pedidos foi separada da consulta interna usada por `GET /api/orders`. |
+| `HandlerInterceptorAdapter` com log e `X-Request-Id` | A aplicação não tinha log próprio. O identificador é sempre gerado pelo servidor e mantido no despacho de erro. O log omite parâmetros, usuário e corpo. |
+| Avaliador 1.2.0 | O contrato mudou: três cenários novos e dois conjuntos de campos atualizados. Nenhuma asserção foi removida ou afrouxada. Novo snapshot. |
+| Inventário com várias pastas de relatórios | A suíte passa a ter relatórios do Surefire e do Failsafe. `verify*` e `andExpect` contam como pontos de asserção; a contagem das classes anteriores não muda. |

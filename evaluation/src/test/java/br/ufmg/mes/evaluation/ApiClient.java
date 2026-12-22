@@ -13,6 +13,7 @@ import java.util.Base64;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.MissingNode;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -85,7 +86,8 @@ final class ApiClient {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         assertTrue(cookies.getCookieStore().getCookies().stream()
                 .noneMatch(cookie -> cookie.getName().equals("JSESSIONID")), "Cookie CSRF nao autentica");
-        return new Result(response, JSON.readTree(response.body()));
+        boolean xml = response.headers().firstValue("Content-Type").orElse("").startsWith("application/xml");
+        return new Result(response, xml ? MissingNode.getInstance() : JSON.readTree(response.body()));
     }
 
     static final class Result {

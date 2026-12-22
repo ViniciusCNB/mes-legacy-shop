@@ -7,6 +7,7 @@ public class ProductResponse {
     private final Long id;
     private final String sku;
     private final String name;
+    private final String description;
     private final BigDecimal price;
     private final int stockQuantity;
 
@@ -14,6 +15,7 @@ public class ProductResponse {
         this.id = product.getId();
         this.sku = product.getSku();
         this.name = product.getName();
+        this.description = product.getDescription();
         this.price = product.getPrice();
         this.stockQuantity = product.getStockQuantity();
     }
@@ -28,6 +30,10 @@ public class ProductResponse {
 
     public String getName() {
         return name;
+    }
+
+    public String getDescription() {
+        return description;
     }
 
     public BigDecimal getPrice() {

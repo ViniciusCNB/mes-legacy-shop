@@ -1,4 +1,4 @@
-# Avaliador HTTP independente — 1.1.0
+# Avaliador HTTP independente — 1.2.0
 
 Projeto Maven separado, sem parent Boot e sem imports/dependências da aplicação, Spring, JPA, JDBC ou Testcontainers. Os testes enxergam somente HTTP. Não é módulo do POM raiz e não é parte do JAR da loja.
 
@@ -14,7 +14,7 @@ PowerShell, origem em Java 8 (o build da aplicação usa o JDK 8):
 $env:JAVA_HOME = 'C:\caminho\para\jdk-8'
 .\mvnw.cmd -B -ntp clean verify
 $env:JAVA_HOME = 'C:\caminho\para\jdk-17'
-.\evaluationun.ps1 -ApplicationJavaHome 'C:\caminho\para\jdk-8'
+.\evaluation\run.ps1 -ApplicationJavaHome 'C:\caminho\para\jdk-8'
 ~~~
 
 Bash/Linux, destino em Java 17:
@@ -33,7 +33,7 @@ O build raiz verifica a aplicação e produz seu JAR. Os scripts exigem esse art
 O roteiro:
 
 1. Verifica JDK/JAR/porta e cria identidade aleatória mes-evaluation-<12 hexadecimais>, recusando containers/volumes já existentes com essa identidade.
-2. Cria PostgreSQL 16.10 no digest da aplicação, em porta dinâmica de loopback e volume novo, com os scripts V001–V004 da aplicação.
+2. Cria PostgreSQL 16.10 no digest da aplicação, em porta dinâmica de loopback e volume novo, com os scripts V001–V005 da aplicação.
 3. Carrega fixtures/seed.sql, que falha em banco já populado; não trunca tabelas. Dados de demonstração da loja não são usados.
 4. Inicia o JAR no perfil evaluation, com variáveis explícitas e sem importar o .env local. Aguarda saúde UP com limite de tempo.
 5. Executa Maven Wrapper com -f evaluation/pom.xml clean verify e a URL explícita, preservando falhas.
@@ -66,6 +66,9 @@ Produtos de cada cenário são criados por ADMIN via API, com SKU exclusivo. Nen
 | Saúde/catálogo | Estado mínimo, ativos/inativos, produto sem estoque, campos, paginação/ordem/totais e erros. |
 | Segurança | Perfis e usuários reais; credencial errada/inativa; 401/403; CSRF ausente rejeitado; cookie não cria sessão autenticada; nenhum hash exposto. |
 | Administração | Criação, duplicidade de SKU, preço inválido, estoque absoluto/inválido, atualização/inativação e cliente proibido. |
+| Descrição | Definição, substituição e remoção; limites, tipo inválido e preservação do texto. |
+| Exportação | XML completo e ordenado, inclusive inativos; campos, texto especial, tipo de conteúdo e acesso só de ADMIN. |
+| Identificação | X-Request-Id único em respostas de sucesso e de erro. |
 | Compra | Valores exatos, campos/Location, proprietário, baixa e releitura; entrada estrita e ausência de efeitos inválidos. |
 | Atomicidade | Falha no segundo produto por inatividade, falta ou estoque; estoque inicial e quantidade de pedidos preservados. |
 | Isolamento | Listas próprias; outro cliente não consulta/cancela; mesmo 404 do ausente; ADMIN consulta. |
@@ -73,7 +76,7 @@ Produtos de cada cenário são criados por ADMIN via API, com SKU exclusivo. Nen
 | Concorrência | Três disputas independentes pela última unidade, sem retry; um 201/um 409, um pedido e estoque zero. Cancelamento simultâneo por proprietário/ADMIN restitui uma vez. |
 | Filtros/resumo | Intervalo construído com createdAt retornados pela API, início exato incluído/fim exato excluído, cliente/status, paginação e cancelados excluídos da soma/contagem. |
 
-26 execuções JUnit no conjunto inicial, incluindo casos parametrizados. Não há dependência de ordem entre métodos; JUnit executa métodos sequencialmente por padrão. Cada cenário cria seus produtos; filtros usam os instantes retornados pelo servidor, sem forjar relógio ou timestamps.
+29 execuções JUnit, incluindo casos parametrizados (26 até a versão 1.1.0). Não há dependência de ordem entre métodos; JUnit executa métodos sequencialmente por padrão. Cada cenário cria seus produtos; filtros usam os instantes retornados pelo servidor, sem forjar relógio ou timestamps.
 
 A prova determinística de contenção no banco pertence aos testes internos. A concorrência externa sincroniza os POSTs por barreira, com tokens já obtidos, e valida somente os efeitos pela API. Não demonstra todas as intercalações possíveis ou desempenho/carga. Checks SQL/validação de esquema também permanecem na suíte interna.
 

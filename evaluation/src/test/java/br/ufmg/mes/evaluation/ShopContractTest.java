@@ -1,10 +1,13 @@
 package br.ufmg.mes.evaluation;
 
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -13,12 +16,17 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.xml.sax.InputSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -61,7 +69,8 @@ class ShopContractTest {
         assertTrue(page.get("totalElements").asLong() >= 2);
         assertEquals(10, page.at("/content/0/id").asLong());
         JsonNode product = anonymous.get("/api/products/10").expect(200).body;
-        assertEquals(Set.of("id", "sku", "name", "price", "stockQuantity"), fields(product));
+        assertEquals(Set.of("id", "sku", "name", "description", "price", "stockQuantity"), fields(product));
+        assertTrue(product.get("description").isNull());
         money(product, "price", "19.90");
         assertEquals(25, product.get("stockQuantity").asInt());
         assertEquals(0, anonymous.get("/api/products/30").expect(200).body.get("stockQuantity").asInt());
@@ -100,7 +109,7 @@ class ShopContractTest {
     void administratorManagesProductAndAbsoluteStockWithStrictValidation() throws Exception {
         JsonNode product = product("12.30", 5, true);
         long id = product.get("id").asLong();
-        assertEquals(Set.of("id", "sku", "name", "price", "stockQuantity", "active"), fields(product));
+        assertEquals(Set.of("id", "sku", "name", "description", "price", "stockQuantity", "active"), fields(product));
         String duplicate = productBody(product.get("sku").asText(), "12.30", 5, true);
         admin.write("POST", "/api/admin/products", duplicate).error(409, "SKU_ALREADY_EXISTS");
         alice.write("POST", "/api/admin/products", productBody("FORBIDDEN", "1.00", 1, true))
@@ -121,6 +130,76 @@ class ShopContractTest {
         assertFalse(updated.get("active").asBoolean());
         assertEquals(2, updated.get("stockQuantity").asInt());
         anonymous.get("/api/products/" + id).error(404, "PRODUCT_NOT_FOUND");
+    }
+
+    @Test
+    void administratorDefinesReplacesAndRemovesTheDescription() throws Exception {
+        long id = product("12.30", 5, true).get("id").asLong();
+        String path = "/api/admin/products/" + id;
+        String text = "Edição especial\n<b>&\"";
+        JsonNode described = admin.write("PUT", path, details(text)).expect(200).body;
+        assertEquals(text, described.get("description").asText());
+        assertEquals(text, anonymous.get("/api/products/" + id).expect(200).body.get("description").asText());
+        String longest = "ç".repeat(2000);
+        assertEquals(longest, admin.write("PUT", path, details(longest)).expect(200).body.get("description").asText());
+        for (String invalid : List.of("", longest + "ç")) {
+            ApiClient.Result rejected = admin.write("PUT", path, details(invalid)).error(400, "INVALID_REQUEST");
+            assertEquals("description", rejected.body.at("/fieldErrors/0/field").asText());
+        }
+        admin.write("PUT", path, "{\"name\":\"Descrito\",\"description\":1,\"price\":12.30,\"active\":true}")
+                .error(400, "INVALID_REQUEST");
+        assertEquals(longest, admin.write("PATCH", path + "/stock", "{\"stockQuantity\":4}").expect(200)
+                .body.get("description").asText());
+        assertTrue(admin.write("PUT", path, "{\"name\":\"Descrito\",\"price\":12.30,\"active\":true}").expect(200)
+                .body.get("description").isNull());
+    }
+
+    @Test
+    void administratorExportsTheWholeCatalogAsXml() throws Exception {
+        long id = product("12.30", 5, false).get("id").asLong();
+        String text = "Edição <b>& \"única\"";
+        admin.write("PUT", "/api/admin/products/" + id, details(text)).expect(200);
+        anonymous.get("/api/admin/products/export").error(401, "AUTHENTICATION_REQUIRED");
+        alice.get("/api/admin/products/export").error(403, "FORBIDDEN");
+
+        ApiClient.Result export = admin.get("/api/admin/products/export").expect(200);
+        assertTrue(export.response.headers().firstValue("Content-Type").orElse("").startsWith("application/xml"));
+        assertEquals("attachment; filename=\"catalog.xml\"",
+                export.response.headers().firstValue("Content-Disposition").orElse(null));
+        Element catalog = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new InputSource(new StringReader(export.response.body()))).getDocumentElement();
+        assertEquals("catalog", catalog.getTagName());
+        List<Long> ids = new ArrayList<>();
+        Map<Long, List<String>> products = new HashMap<>();
+        for (Element product : elements(catalog)) {
+            assertEquals("product", product.getTagName());
+            long productId = Long.parseLong(product.getAttribute("id"));
+            ids.add(productId);
+            products.put(productId, elements(product).stream()
+                    .map(field -> field.getTagName() + "=" + field.getTextContent()).toList());
+        }
+        assertEquals(ids.stream().sorted().distinct().toList(), ids);
+        assertEquals(List.of("sku=FIXTURE-INACTIVE", "name=Produto inicial inativo", "price=29.90",
+                "stockQuantity=8", "active=false"), products.get(20L));
+        assertEquals(List.of("name=Descrito", "description=" + text, "price=12.30", "stockQuantity=5", "active=true"),
+                products.get(id).subList(1, 6));
+    }
+
+    @Test
+    void identifiesEachProcessedRequest() throws Exception {
+        List<ApiClient.Result> results = List.of(
+                anonymous.get("/api/products").expect(200), anonymous.get("/api/products/10").expect(200),
+                anonymous.get("/api/products/20").error(404, "PRODUCT_NOT_FOUND"),
+                anonymous.get("/api/products?size=0").error(400, "INVALID_REQUEST"),
+                alice.get("/api/me").expect(200),
+                alice.write("POST", "/api/orders", items(20, 1)).error(409, "PRODUCT_INACTIVE"));
+        Set<UUID> ids = new HashSet<>();
+        for (ApiClient.Result result : results) {
+            List<String> header = result.response.headers().allValues("X-Request-Id");
+            assertEquals(1, header.size());
+            ids.add(UUID.fromString(header.get(0)));
+        }
+        assertEquals(results.size(), ids.size());
     }
 
     @Test
@@ -298,6 +377,19 @@ class ShopContractTest {
     private static String productBody(String sku, String price, int stock, boolean active) {
         return "{\"sku\":\"" + sku + "\",\"name\":\"Produto de avaliacao\",\"price\":" + price
                 + ",\"stockQuantity\":" + stock + ",\"active\":" + active + "}";
+    }
+
+    private static String details(String description) throws Exception {
+        return "{\"name\":\"Descrito\",\"description\":" + ApiClient.JSON.writeValueAsString(description)
+                + ",\"price\":12.30,\"active\":true}";
+    }
+
+    private static List<Element> elements(Element parent) {
+        List<Element> children = new ArrayList<>();
+        for (Node child = parent.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof Element element) { children.add(element); }
+        }
+        return children;
     }
 
     private JsonNode order(ApiClient actor, long product, int quantity) throws Exception {

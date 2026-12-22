@@ -20,7 +20,7 @@ public final class PostgresTestDatabase {
                 .withUsername("shop_test")
                 .withPassword("shop_test");
         for (String script : Arrays.asList("V001__foundation.sql", "V002__products.sql", "V003__users.sql",
-                "V004__orders.sql")) {
+                "V004__orders.sql", "V005__product_description.sql")) {
             database.withCopyFileToContainer(MountableFile.forClasspathResource("db/schema/" + script),
                     "/docker-entrypoint-initdb.d/" + script);
         }

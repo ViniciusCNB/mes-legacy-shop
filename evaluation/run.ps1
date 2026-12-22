@@ -91,7 +91,7 @@ try {
         applicationSha256=(Get-FileHash -LiteralPath $ApplicationJar -Algorithm SHA256).Hash.ToLowerInvariant()
         sourceCommit=((& git rev-parse HEAD) -join '').Trim()
         sourceDirty=([bool](& git status --porcelain))
-        evaluatorVersion='1.1.0'
+        evaluatorVersion='1.2.0'
         evaluatorSnapshotSha256=$(if (Test-Path 'evaluation/SNAPSHOT.sha256') { (Get-FileHash 'evaluation/SNAPSHOT.sha256' -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null })
         startedAt=[DateTime]::UtcNow.ToString('o')
     } | ConvertTo-Json | Set-Content (Join-Path $artifacts 'run.json') -Encoding UTF8

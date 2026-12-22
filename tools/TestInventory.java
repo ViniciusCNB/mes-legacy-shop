@@ -13,21 +13,22 @@ import java.util.stream.Stream;
 // Inventory of the internal test suite: one line per test method with the number of executed cases
 // (from Surefire/Failsafe XML reports), assertion call sites in the method body and skip markers.
 // Usage, from the repository root and with JDK 11+:
-//   java tools/TestInventory.java <test-source-dir> <failsafe-reports-dir>
-// Assertion call sites are textual: calls named assert*, plus the suite helpers error(...) and unchanged(...).
+//   java tools/TestInventory.java <test-source-dir> <reports-dir> [<reports-dir> ...]
+// Assertion call sites are textual: calls named assert*, Mockito verify*, MockMvc andExpect, plus the suite
+// helpers error(...) and unchanged(...).
 // They are a comparison aid between two versions of the same suite, not a semantic measure.
 class TestInventory {
 
     private static final Pattern TEST_ANNOTATION = Pattern.compile("@(Test|ParameterizedTest)\\b");
     private static final Pattern METHOD = Pattern.compile("\\b(?:public\\s+|protected\\s+|private\\s+)?void\\s+(\\w+)\\s*\\(");
-    private static final Pattern ASSERTION = Pattern.compile("\\b(assert\\w*|error|unchanged)\\s*\\(");
+    private static final Pattern ASSERTION = Pattern.compile("\\b(assert\\w*|verify\\w*|andExpect|error|unchanged)\\s*\\(");
     private static final Pattern SKIP = Pattern.compile("@(Ignore|Disabled)\\b|\\bassume\\w*\\s*\\(");
     private static final Pattern TESTCASE = Pattern.compile(
             "<testcase\\s+name=\"([^\"]*)\"\\s+classname=\"([^\"]*)\"[^>]*?(/>|>(.*?)</testcase>)", Pattern.DOTALL);
 
     public static void main(String[] args) throws IOException {
-        if (args.length != 2) {
-            throw new IllegalArgumentException("uso: java tools/TestInventory.java <fontes-de-teste> <relatorios-failsafe>");
+        if (args.length < 2) {
+            throw new IllegalArgumentException("uso: java tools/TestInventory.java <fontes-de-teste> <relatorios> [<relatorios> ...]");
         }
         Map<String, int[]> rows = new TreeMap<>();
         try (Stream<Path> files = Files.walk(Path.of(args[0]))) {
@@ -35,10 +36,12 @@ class TestInventory {
                 scanSource(file, rows);
             }
         }
-        try (Stream<Path> reports = Files.list(Path.of(args[1]))) {
-            for (Path report : reports.filter(f -> f.getFileName().toString().matches("TEST-.*\\.xml"))
-                    .collect(Collectors.toList())) {
-                scanReport(report, rows);
+        for (int i = 1; i < args.length; i++) {
+            try (Stream<Path> reports = Files.list(Path.of(args[i]))) {
+                for (Path report : reports.filter(f -> f.getFileName().toString().matches("TEST-.*\\.xml"))
+                        .collect(Collectors.toList())) {
+                    scanReport(report, rows);
+                }
             }
         }
         System.out.println("class\tmethod\tcases_executed\tcases_skipped\tassertion_sites\tskip_markers");

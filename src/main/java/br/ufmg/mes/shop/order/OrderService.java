@@ -21,6 +21,7 @@ import br.ufmg.mes.shop.user.AppUserRepository;
 import br.ufmg.mes.shop.user.UserRole;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,14 +75,20 @@ public class OrderService {
     }
 
     public OrderPageResponse own(String email, int page, int size) {
-        return list(new OrderFilter(user(email).getId(), null, null, null), page, size);
+        return page(new OrderFilter(user(email).getId(), null, null, null), page, size);
     }
 
+    @PreAuthorize("hasRole('ADMIN')")
     public OrderPageResponse list(OrderFilter filter, int page, int size) {
+        return page(filter, page, size);
+    }
+
+    private OrderPageResponse page(OrderFilter filter, int page, int size) {
         return new OrderPageResponse(orders.findAll(filter.specification(),
                 PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id"))).map(OrderResponse::new));
     }
 
+    @PreAuthorize("hasRole('ADMIN')")
     public OrderSummaryResponse summary(OrderFilter filter) {
         CriteriaBuilder builder = entityManager.getCriteriaBuilder();
         CriteriaQuery<OrderSummaryResponse> query = builder.createQuery(OrderSummaryResponse.class);

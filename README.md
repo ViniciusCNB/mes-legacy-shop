@@ -45,7 +45,7 @@ Edite .env antes de subir se necessário. O exemplo contém apenas credenciais l
 
 O Compose lê .env para POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD e POSTGRES_PORT. A aplicação no perfil `local` (padrão) importa o mesmo arquivo como propriedades, sem biblioteca dotenv ou script que execute seu conteúdo. Use o formato simples CHAVE=valor, sem aspas, expansão de shell ou escapes; mantenha valores compatíveis com ambos os leitores. Variáveis de ambiente do processo têm precedência. POSTGRES_HOST (localhost) e SERVER_PORT (8080) são opcionais para a aplicação. Em outro perfil, forneça as variáveis explicitamente; não há perfil de produção.
 
-Os scripts de `src/main/resources/db/schema` são montados em `/docker-entrypoint-initdb.d`, aplicados em ordem lexical **somente quando o volume está vazio**. V001__foundation.sql cria shop, V002__products.sql cria products, V003__users.sql cria app_users e V004__orders.sql cria purchase_orders/order_items. Mudanças em scripts, usuário ou senha não reinicializam volumes existentes.
+Os scripts de `src/main/resources/db/schema` são montados em `/docker-entrypoint-initdb.d`, aplicados em ordem lexical **somente quando o volume está vazio**. V001__foundation.sql cria shop, V002__products.sql cria products, V003__users.sql cria app_users, V004__orders.sql cria purchase_orders/order_items e V005__product_description.sql acrescenta a descrição do produto. Mudanças em scripts, usuário ou senha não reinicializam volumes existentes.
 
 ## Build e teste essencial
 
@@ -61,9 +61,9 @@ Linux:
 sh ./mvnw -B -ntp clean verify
 ```
 
-`verify` compila, empacota o JAR executável, roda FoundationIT, CatalogIT, SecurityAdminIT e OrdersIT pelo Failsafe e gera `target/site/jacoco/index.html` e jacoco.csv. Cada classe de integração cria PostgreSQL real em contêiner descartável/porta aleatória, com banco e credenciais exclusivos, aplica os mesmos SQLs V001/V002/V003/V004 e inicia a aplicação. A suíte preserva as verificações de saúde e cobre catálogo, paginação, ativos/inativos, erros, persistência decimal, Bean Validation, restrições SQL e rejeição de esquema divergente. A suíte usa JUnit 4 (`SpringRunner`, ou `JUnitParamsRunner` com `SpringClassRule`/`SpringMethodRule` nas classes parametrizadas). A suíte de segurança usa Basic, BCrypt e CSRF reais e Apache HttpClient 4, incluindo PATCH, sem mocks de autenticação. OrdersIT verifica cálculos, rollback multitem, preço histórico, isolamento, cancelamento e concorrência HTTP, filtros/resumo e restrições reais. Não lê o banco de demonstração nem exige Compose previamente iniciado. A primeira execução também baixa imagens auxiliares fixadas pelo Testcontainers, como testcontainers/ryuk:0.7.0.
+`verify` compila, roda os testes unitários e de camada (`*Test`) pelo Surefire, empacota o JAR executável, roda FoundationIT, CatalogIT, SecurityAdminIT e OrdersIT pelo Failsafe e gera `target/site/jacoco/index.html` e jacoco.csv. Cada classe de integração cria PostgreSQL real em contêiner descartável/porta aleatória, com banco e credenciais exclusivos, aplica os mesmos SQLs V001 a V005 e inicia a aplicação. A suíte preserva as verificações de saúde e cobre catálogo, paginação, ativos/inativos, erros, persistência decimal, Bean Validation, restrições SQL e rejeição de esquema divergente. A suíte usa JUnit 4 (`SpringRunner`, ou `JUnitParamsRunner` com `SpringClassRule`/`SpringMethodRule` nas classes parametrizadas). A suíte de segurança usa Basic, BCrypt e CSRF reais e Apache HttpClient 4, incluindo PATCH, sem mocks de autenticação. OrdersIT verifica cálculos, rollback multitem, preço histórico, isolamento, cancelamento e concorrência HTTP, filtros/resumo e restrições reais. Não lê o banco de demonstração nem exige Compose previamente iniciado. A primeira execução também baixa imagens auxiliares fixadas pelo Testcontainers, como testcontainers/ryuk:0.7.0.
 
-`test`/`package` isoladamente não executam a integração; use **verify** como verificação principal. Docker indisponível deve fazer o teste falhar, sem skip automático, H2 ou substituição por mocks. Resultados ficam em target/failsafe-reports. O nível de log do teste é INFO, mantendo erros e stack traces completos.
+`test` roda em segundos e sem Docker: `OrderServiceTest` e `OrderFilterTest` (regras de pedidos, com Mockito), `ProductControllerTest` (camada web com `@WebMvcTest`) e `RequestLoggingInterceptorTest`. Esses testes complementam a integração com PostgreSQL e usuários reais, sem substituí-la. `test`/`package` isoladamente não executam a integração; use **verify** como verificação principal. Docker indisponível deve fazer o teste falhar, sem skip automático, H2 ou substituição por mocks. Resultados ficam em target/surefire-reports e target/failsafe-reports. O nível de log do teste é INFO, mantendo erros e stack traces completos.
 
 ## Iniciar a aplicação
 
@@ -103,7 +103,7 @@ Resposta esperada: HTTP 200 e `{"status":"UP"}`. Sem detalhes ou componentes sen
 
 A aplicação não aplica SQL: Hibernate usa `ddl-auto=validate` e falha quando o mapeamento diverge das tabelas. Não há Flyway/Liquibase ou histórico automático de scripts. Preserve V001; acrescente novos scripts versionados nas fases correspondentes.
 
-**Banco novo:** `docker compose up -d --wait` com volume vazio aplica V001, V002 e V003 em ordem, sem carga de demonstração automática.
+**Banco novo:** `docker compose up -d --wait` com volume vazio aplica V001 a V005 em ordem, sem carga de demonstração automática.
 
 **Volume existente da Fase 2:** ele já contém shop/products. Depois de subir o Compose, aplique **somente V003**, uma vez. Se estiver retomando da Fase 1, aplique V002 antes de V003. PowerShell:
 
@@ -224,7 +224,7 @@ $payload = @{ stockQuantity=7 } | ConvertTo-Json
 Invoke-RestMethod "$apiBase/api/admin/products/$($created.id)/stock" -Method Patch -Headers $writeHeaders -WebSession $apiSession -ContentType 'application/json' -Body $payload
 ```
 
-O exemplo deixa esse produto inativo e preservado no banco. Repetir o POST com o mesmo SKU retorna 409; escolha outro SKU para nova criação. PUT altera apenas nome/preço/ativo; PATCH define estoque **absoluto**, sem somar. Nenhuma rota exclui produtos.
+O exemplo deixa esse produto inativo e preservado no banco. Repetir o POST com o mesmo SKU retorna 409; escolha outro SKU para nova criação. PUT altera apenas nome/descrição/preço/ativo e, sem description, remove a descrição; PATCH define estoque **absoluto**, sem somar. Nenhuma rota exclui produtos.
 
 Exemplo de criação Linux com curl e awk, sem ferramenta adicional para JSON:
 
@@ -260,7 +260,7 @@ A redefinição acima é destrutiva e só se destina à base local descartável.
 
 ## Pedidos — Fase 4
 
-Banco novo já aplica V001–V004. Para um volume das Fases 1–3, aplique somente os scripts que faltam, em ordem. V004 exige products/app_users e não é repetível: confira antes com SELECT to_regclass('shop.purchase_orders'). Se a tabela existir, inspecione o esquema em vez de repetir ou apagar dados. A aplicação deve estar parada durante a atualização.
+Banco novo já aplica V001–V005. Para um volume das Fases 1–3, aplique somente os scripts que faltam, em ordem. V004 exige products/app_users e não é repetível: confira antes com SELECT to_regclass('shop.purchase_orders'). Se a tabela existir, inspecione o esquema em vez de repetir ou apagar dados. A aplicação deve estar parada durante a atualização.
 
 PowerShell, depois de confirmar que V004 ainda não foi aplicado:
 
@@ -343,6 +343,29 @@ O sed acima extrai o campo id da resposta compacta desta aplicação; não é um
 GET /api/admin/orders aceita customerId, status (CREATED/CANCELLED), start/end e page/size. GET /api/admin/reports/orders aceita customerId/start/end, exclui cancelados e retorna orderCount/total. Datas são instantes UTC ISO-8601 com Z, por exemplo start=2026-10-15T00:00:00Z&end=2026-10-16T00:00:00Z, filtradas sobre createdAt: início inclusivo/fim exclusivo. Sem datas considera todo o histórico; intervalo vazio/invertido é inválido. Listas ordenam id decrescente, page padrão 0 e size 20 (até 100), envelope como catálogo.
 
 Falhas de item desfazem a compra inteira: produto ausente 404 PRODUCT_NOT_FOUND, inativo 409 PRODUCT_INACTIVE, estoque insuficiente 409 INSUFFICIENT_STOCK; produto repetido/entrada inválida 400 INVALID_REQUEST. Pedido ausente/de outro cliente retorna 404 ORDER_NOT_FOUND. Reposição acima do limite inteiro retorna 409 STOCK_LIMIT_EXCEEDED e desfaz todo o cancelamento. Contrato completo em docs/ESPECIFICACAO.md.
+
+## Descrição, exportação e identificação de requisições
+
+A descrição do produto exige V005. Em um volume que já tem V001–V004, pare a aplicação e aplique o script uma única vez; ele preserva os produtos, que ficam sem descrição. PowerShell:
+
+~~~powershell
+Get-Content src/main/resources/db/schema/V005__product_description.sql -Raw | docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+~~~
+
+Linux:
+
+~~~sh
+docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < src/main/resources/db/schema/V005__product_description.sql
+~~~
+
+ADMIN exporta o catálogo completo, com ativos e inativos, em XML:
+
+~~~sh
+curl --fail --user 'admin@local.test:Admin-local-123!' --output catalog.xml http://127.0.0.1:8080/api/admin/products/export
+~~~
+
+As respostas de /api/** processadas após a autorização trazem o cabeçalho X-Request-Id. O log da aplicação registra método, caminho, status, duração e o mesmo identificador, o que permite localizar uma requisição. Regras completas em docs/ESPECIFICACAO.md.
+
 ## Consolidação e avaliação independente — Fase 5
 
 O [avaliador](evaluation/README.md) usa JUnit 5 e HTTP Java 17 em projeto Maven separado, sem classes ou dependências do Spring. Após o build/verificação da aplicação, execute na raiz:

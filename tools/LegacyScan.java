@@ -41,7 +41,13 @@ class LegacyScan {
             marker("M16-config-file-initializer", "quebra", "\\bConfigFileApplicationContextInitializer\\b"),
             marker("M17-localserverport-antigo", "quebra", "org\\.springframework\\.boot\\.web\\.server\\.LocalServerPort"),
             marker("M18-httpclient4", "quebra", "\\borg\\.apache\\.http\\.|<artifactId>httpclient</artifactId>"),
-            marker("M19-context-initializer-teste", "obsoleto", "implements\\s+ApplicationContextInitializer"));
+            marker("M19-context-initializer-teste", "obsoleto", "implements\\s+ApplicationContextInitializer"),
+            marker("M20-mockbean", "obsoleto", "import\\s+org\\.springframework\\.boot\\.test\\.mock\\.mockito\\.(MockBean|SpyBean)\\b"),
+            marker("M21-hibernate-type-nome", "quebra", "@Type\\(\\s*type\\s*="),
+            marker("M22-jaxb-javax", "quebra", "import\\s+javax\\.xml\\.bind\\."),
+            marker("M23-globalmethodsecurity", "obsoleto", "@EnableGlobalMethodSecurity\\b"),
+            marker("M24-handlerinterceptoradapter", "quebra", "\\bHandlerInterceptorAdapter\\b"),
+            marker("M25-outputcapture-junit4", "quebra", "org\\.springframework\\.boot\\.test\\.rule\\.OutputCapture\\b"));
 
     private static Marker marker(String id, String kind, String regex) {
         return new Marker(id, kind, regex == null ? null : Pattern.compile(regex));

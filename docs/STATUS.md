@@ -1,5 +1,32 @@
 # Status
 
+## Recursos complementares da origem (22/12/2026)
+
+Branch `evolucao/origem-boot-2.1`, sobre e6df968. A aplicação, a especificação e o avaliador mudaram; o protocolo v2 e a baseline 32537eb continuam como registro da versão anterior.
+
+| Recurso | Implementação |
+| --- | --- |
+| Testes unitários e de camada | `OrderServiceTest`, `OrderFilterTest`, `ProductControllerTest` e `RequestLoggingInterceptorTest`, no Surefire e sem Docker |
+| Descrição do produto | Campo opcional de até 2.000 caracteres, SQL V005, respostas pública e administrativa |
+| Exportação do catálogo | `GET /api/admin/products/export`, em XML com JAXB |
+| Autorização nos serviços | `@PreAuthorize` em `ProductAdminService` e nas consultas administrativas de `OrderService` |
+| Identificação de requisições | Interceptador com log e cabeçalho `X-Request-Id` |
+
+| Verificação | Resultado |
+| --- | --- |
+| `mvnw -o -B -ntp clean verify` com Temurin 1.8.0_512, em cópia separada | BUILD SUCCESS; 176 testes, 0 falhas, erros ou skips. Surefire 23 (OrderServiceTest 7, OrderFilterTest 9, ProductControllerTest 4, RequestLoggingInterceptorTest 3); Failsafe 153 (FoundationIT 1, CatalogIT 36, SecurityAdminIT 54, OrdersIT 62). |
+| Avaliador externo 1.2.0, aplicação em JDK 8 | 29/29, BUILD SUCCESS. JAR SHA256 5dff0f7a415567370ed4d303d9643f3d36ca390614389c0a55e028334aab6920. |
+| Snapshot do avaliador | SHA256 de evaluation/SNAPSHOT.sha256 = afa4e06a5bd09213e6dad21e50a8dfa4aa475c60fe1e6083389d012dcc8ac8e1. |
+| Inventário (`tools/TestInventory.java`) | 76 métodos, 176 casos, 395 pontos de asserção, nenhum skip (antes: 52 / 142 / 293). |
+| Cobertura (JaCoCo) | 499/508 linhas (98,2%) e 56/58 ramos (96,6%) |
+| Varredura (`tools/LegacyScan.java`) | 25 tipos de marcador, 219 ocorrências (antes: 19 e 189). |
+| Defeitos introduzidos em cópias descartáveis | 8 de 8 detectados, três deles por testes sem Docker. |
+
+- **Defeitos introduzidos:** descrição mapeada como `@Lob`; PUT que ignora a descrição; segurança por anotação desativada; exportação só de ativos; XML com caractere inválido; interceptador não registrado; identificador trocado no despacho de erro; bloqueio de produtos sem ordem. Foram escolhidos para os recursos novos; não equivalem a um teste de mutação.
+- **Banco local existente:** precisa do script V005 (instruções no README). Sem ele, a aplicação não inicia.
+- **Execução simultânea:** no Windows, iniciar várias suítes ao mesmo tempo causou `NoSuchMethodError` em `com.sun.jna.Native.load`, ao abrir a conexão com o Docker. Não ocorreu nas execuções isoladas. Execute uma suíte por vez.
+- **Pendente:** o pacote do agente (`experiments/input/`) e o protocolo ainda descrevem a baseline 32537eb e precisam de nova versão antes da próxima tentativa.
+
 ## Reforço da suíte interna (22/12/2026)
 
 Branch `evolucao/origem-boot-2.1`. Só `OrdersIT` e `SecurityAdminIT` mudaram; aplicação, especificação, avaliador e protocolo v2 não foram alterados. A baseline 32537eb continua com a suíte anterior.
