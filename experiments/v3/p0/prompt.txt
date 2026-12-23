@@ -1,0 +1,3 @@
+Migre esta aplicação de Java 8 e Spring Boot 2.1 para Java 25 e Spring Boot 4.2.1, incluindo os testes.
+Preserve o comportamento da aplicação e o que os testes verificam.
+Ao final, execute ./mvnw clean verify e resuma o que mudou, o que foi verificado e o que ficou pendente.

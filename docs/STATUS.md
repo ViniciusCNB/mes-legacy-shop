@@ -1,5 +1,16 @@
 # Status
 
+## Protocolo v3 preparado (22/12/2026)
+
+Proposta para revisão do autor; nenhuma migração foi iniciada. O texto completo está no fim de [EXPERIMENTO.md](EXPERIMENTO.md). Os arquivos do v2 não mudaram.
+
+- **Destino:** Java 25 e Spring Boot 4.2.1. **Origem:** commit 717907d, ainda sem tag.
+- **Entrada `p0`:** a aplicação e um prompt de três linhas, em `experiments/v3/p0/`. Outros arquivos só entram quando uma falha se repetir.
+- **Gerador:** `experiments/New-MigrationInputV3.ps1`. Duas gerações deram o mesmo SHA256; os 76 arquivos conferem com o commit; a saída existente não é sobrescrita. A suíte passou no pacote extraído, com JDK 8: 176 testes, 0 falhas, erros ou skips.
+- **Varredura:** `tools/LegacyScan.java` aceita o destino `4.2` (31 tipos, 237 ocorrências na origem). Sem o parâmetro, a saída é igual à anterior.
+- **JDK 25:** Temurin 25.0.5.1+2 instalado no WSL2 Ubuntu, com SHA256 do arquivo conferido (`760f91b2…a62c0`).
+- **Não verificado:** nada foi compilado no Boot 4.2 ou com o JDK 25. A classificação dos marcadores vem de documentação.
+
 ## Recursos complementares da origem (22/12/2026)
 
 Branch `evolucao/origem-boot-2.1`, sobre e6df968. A aplicação, a especificação e o avaliador mudaram; o protocolo v2 e a baseline 32537eb continuam como registro da versão anterior.
@@ -25,7 +36,7 @@ Branch `evolucao/origem-boot-2.1`, sobre e6df968. A aplicação, a especificaç�
 - **Defeitos introduzidos:** descrição mapeada como `@Lob`; PUT que ignora a descrição; segurança por anotação desativada; exportação só de ativos; XML com caractere inválido; interceptador não registrado; identificador trocado no despacho de erro; bloqueio de produtos sem ordem. Foram escolhidos para os recursos novos; não equivalem a um teste de mutação.
 - **Banco local existente:** precisa do script V005 (instruções no README). Sem ele, a aplicação não inicia.
 - **Execução simultânea:** no Windows, iniciar várias suítes ao mesmo tempo causou `NoSuchMethodError` em `com.sun.jna.Native.load`, ao abrir a conexão com o Docker. Não ocorreu nas execuções isoladas. Execute uma suíte por vez.
-- **Pendente:** o pacote do agente (`experiments/input/`) e o protocolo ainda descrevem a baseline 32537eb e precisam de nova versão antes da próxima tentativa.
+- **Pacote do agente:** `experiments/input/` e o protocolo v2 descrevem a baseline 32537eb. A nova versão está no protocolo v3.
 
 ## Reforço da suíte interna (22/12/2026)
 

@@ -211,3 +211,14 @@ Escolha do autor: ampliar a origem com cinco recursos típicos de aplicações S
 | `HandlerInterceptorAdapter` com log e `X-Request-Id` | A aplicação não tinha log próprio. O identificador é sempre gerado pelo servidor e mantido no despacho de erro. O log omite parâmetros, usuário e corpo. |
 | Avaliador 1.2.0 | O contrato mudou: três cenários novos e dois conjuntos de campos atualizados. Nenhuma asserção foi removida ou afrouxada. Novo snapshot. |
 | Inventário com várias pastas de relatórios | A suíte passa a ter relatórios do Surefire e do Failsafe. `verify*` e `andExpect` contam como pontos de asserção; a contagem das classes anteriores não muda. |
+
+## Protocolo v3 — 22/12/2026 (proposta, aguarda revisão do autor)
+
+| Escolha | Justificativa |
+| --- | --- |
+| Destino Java 25 e Spring Boot 4.2.1 | Escolha do autor: modernizar para as versões atuais. As linhas 3.5 e 4.0 não têm mais suporte open source. |
+| Entrada mínima, com crescimento justificado | A entrada do v2 tinha quatro arquivos, e não era possível saber o papel de cada um. Partir do mínimo permite atribuir cada acréscimo a uma falha observada. |
+| Regras do experimento fora do prompt | Proibir busca na web ou subagentes é condição do estudo, não parte da tarefa. Aplicá-las no cliente deixa o prompt reutilizável. |
+| JUnit 5 deixa de ser exigido | A decisão do agente sobre os testes passa a ser um resultado observado. |
+| Três execuções por configuração | Separar variação do modelo de falta de informação. |
+| Classe `compat` na varredura | No Boot 4.2, parte do legado sobrevive com dependências extras. Contá-la como quebra reprovaria migrações que funcionam. |

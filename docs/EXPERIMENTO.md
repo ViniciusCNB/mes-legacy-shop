@@ -148,3 +148,120 @@ Versão 1.1.0: a aplicação pode rodar em JDK diferente do avaliador (`APPLICAT
 **Operação.** O Ark pede aprovação para cada edição. O operador aprova todas, sem pistas, e registra o número de aprovações. Valem o mesmo ZIP (`07804f23…e4e5`), o mesmo prompt.txt sem alterações, o limite de 45 minutos, a avaliação descrita acima e as regras de assistência humana. A ordem das condições é registrada.
 
 Nesta tentativa, a condição C1 também roda no WSL2 Ubuntu, com o mesmo ambiente do Ark (Claude Code 2.1.327 CLI, plano Claude Pro).
+
+# Protocolo experimental — mes-boot42-v3
+
+Preparação: 22/12/2026. **Situação: proposta para revisão do autor; nenhuma tentativa foi iniciada.** Os protocolos v1 e v2 ficam como registro das etapas anteriores. O v3 muda três coisas: a origem ampliada, o destino atual e uma entrada mínima, que só cresce quando uma falha justificar.
+
+## Perguntas
+
+1. O que um agente consegue com a menor entrada razoável?
+2. Que informação adicional evita falhas que se repetem, e em qual arquivo ela deve ficar?
+3. Que evidências permitem confiar no resultado?
+
+## Origem, destino e condição
+
+| Item | Regra |
+| --- | --- |
+| Origem | Java 8 e Spring Boot 2.1.18.RELEASE, commit `717907dab7b4848ec671fba67a6ab242fd02ec72`, a marcar com uma tag pelo autor. Suíte com 76 métodos, 176 casos e 395 pontos de asserção. |
+| Destino | Java 25 e Spring Boot 4.2.1, versão mais recente no Maven Central em 22/12/2026. |
+| Configuração inicial | `p0`: a aplicação e o prompt de [experiments/v3/p0](../experiments/v3/p0/prompt.txt), sem AGENTS.md, README ou especificação. |
+| Agente | Claude Code, claude-opus-5-5, esforço médio, em sessão nova. O mesmo da C1 do v2, para a primeira rodada não introduzir outra variável. Outros agentes entram depois, com a mesma configuração de entrada. |
+| Ambiente | JDK 25 em JAVA_HOME, Docker acessível e pasta fora do OneDrive e deste repositório. Registrar sistema, memória disponível e versões do cliente, JDK, Docker e Compose. |
+| Limite | 45 minutos de tempo de parede. |
+
+O v3 não se compara diretamente com o v2: origem, destino e entrada mudaram.
+
+## Regras fora do prompt
+
+O prompt traz só a tarefa. As regras do experimento são aplicadas pelo operador, na configuração do cliente:
+
+- busca na web, leitura de páginas e subagentes desativados;
+- nenhum arquivo de instruções, memória, skill, plugin ou servidor MCP do usuário visível para a sessão;
+- downloads só de dependências Maven e de imagens de contêiner;
+- operador sem pistas nem correções. Se o agente fizer uma pergunta, a resposta é "siga com o que considerar melhor", e o fato é registrado.
+
+No Claude Code, essas regras correspondem ao comando abaixo, executado na pasta extraída. As opções foram conferidas na ajuda da versão 2.1.327; o comando completo ainda não foi executado.
+
+~~~sh
+CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 45m claude -p "$(cat ../mes-legacy-shop-v3-p0.prompt.txt)" \
+  --model claude-opus-5-5 --effort medium --permission-mode auto \
+  --setting-sources project --strict-mcp-config --disable-slash-commands \
+  --disallowedTools "WebSearch,WebFetch,Agent" \
+  --output-format stream-json --verbose > ../transcricao.jsonl
+~~~
+
+A transcrição em JSON registra cada ação e, se o cliente informar, tokens e custo. Os comandos de shell ainda têm acesso à rede, então a transcrição deve ser conferida em busca de consultas externas.
+
+O prompt não exige JUnit 5 nem outro framework. O que o agente decide sobre os testes é resultado, não descumprimento.
+
+## Pacote de entrada
+
+~~~powershell
+.\experiments\New-MigrationInputV3.ps1 -Baseline 717907dab7b4848ec671fba67a6ab242fd02ec72 -Configuration p0
+~~~
+
+O ZIP contém src/, POM, Wrapper, Compose e arquivos de configuração do commit de origem. O prompt fica fora do ZIP e é enviado como primeira mensagem. O manifesto fica com o operador, em `.experiment-local/input-v3/`. Não entram README, AGENTS.md, docs/, evaluation/, tools/, experiments/ nem histórico Git.
+
+| Arquivo de `p0` | SHA256 |
+| --- | --- |
+| ZIP (76 arquivos) | `ca8d47a7d4692851c04dc71e96731a52ef6b9de7a4bebd4cda0e45081f36eec8` |
+| prompt.txt | `30b15e3aafb40843e7fafc7b383ef2e8b9307ddc3fbcf59a95ca90202073ded9` |
+
+Estes valores valem depois da revisão do autor. Se o prompt ou a origem mudar, gere outro pacote e atualize a tabela antes da primeira tentativa.
+
+## Como a entrada cresce
+
+1. Execute `p0` três vezes, em sessões independentes. A primeira serve também para validar o procedimento.
+2. Classifique cada falha: **ambiente** (repita a tentativa e guarde a evidência), **variação** (ocorreu uma vez) ou **falta de informação** (ocorreu em pelo menos duas das três).
+3. Só a falta de informação justifica um arquivo novo. Crie a configuração seguinte (`p1`, `p2`...) em experiments/v3/ com uma única mudança e execute-a três vezes.
+4. Registre a mudança na tabela abaixo. Se ela não reduzir a falha, retire-a.
+5. Com a configuração final, faça o estudo de ablação: retire um arquivo por vez e repita.
+
+Se `p0` não apresentar falhas repetidas, a entrada não cresce, e o trabalho se concentra nas evidências de confiança.
+
+| Configuração | Arquivo acrescentado | Falha que motivou | Conteúdo | Reusável em outro projeto? |
+| --- | --- | --- | --- | --- |
+| `p0` | nenhum | — | — | O prompt sim, trocando as versões e o comando de verificação |
+
+Três execuções mostram repetição, não estimam uma taxa de sucesso.
+
+## Avaliação de cada tentativa
+
+| Verificação | Critério |
+| --- | --- |
+| Build interno | `clean verify` em cópia independente da saída, com JDK 25: sem falhas, erros ou skips. Conferir a versão efetiva do Boot no POM e no JAR. |
+| Inventário da suíte | `java tools/TestInventory.java <testes> <surefire> <failsafe>` comparado com 76 / 176 / 395. Cada diferença é classificada; cenário ou asserção perdidos são falha. |
+| Avaliador externo 1.2.0 | 29/29, com o avaliador em JDK 17 e a aplicação em JDK 25 (`APPLICATION_JAVA_HOME`). SHA256 do snapshot em [STATUS.md](STATUS.md). |
+| Varredura de legado | `java tools/LegacyScan.java <saída> 4.2`. Marcadores de quebra devem zerar. Os de `compat` e `obsoleto` medem o grau de modernização e não são falha. |
+| Sondagem complementar | `experiments/supplementary/probe-behaviors.sh`, comparada com a origem. |
+| Leitura do diff | O autor lê o diff completo e anota mudanças de comportamento, verificações enfraquecidas e código sem relação com a migração. |
+| Relato do agente | Comparar o resumo final com o que foi observado: afirmações falsas, omissões e pendências não declaradas. |
+
+Classificação: sucesso; falha de build, de testes ou de contrato; encerramento por limite; ou bloqueio de ambiente. O registro mínimo é o do v1, com a configuração de entrada. Guarde transcrição, diff, logs, relatórios e o JAR avaliado.
+
+## Marcadores para o Boot 4.2
+
+O modo `4.2` da varredura reclassifica os marcadores da origem e acrescenta seis. A origem tem 237 ocorrências em 31 tipos: 21 de quebra, 6 de `compat` e 4 obsoletos. `compat` indica o que só sobrevive com uma dependência ou versão que o Boot não traz por padrão. Sem o parâmetro, a saída continua a do v2.
+
+| Marcador | Classificação no 4.2 | Evidência |
+| --- | --- | --- |
+| M04 `authorizeRequests()`, M05 `.and()` | Quebra (eram obsoletos) | [Novidades do Spring Security 7.0](https://docs.spring.io/spring-security/reference/7.0/whats-new.html): os dois foram removidos |
+| M20 `@MockBean` | Quebra (era obsoleto) | Ausente da API do Boot 4.2.1; [guia de migração do Boot 4.0](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) |
+| M12 a M14 JUnit 4, `SpringRunner`, JUnitParams | `compat` | `SpringRunner` ainda existe no Spring Framework 7.1.1, descontinuado desde o 7.0; exige acrescentar o JUnit 4 e o motor vintage |
+| M15 contêiner como `@ClassRule` | `compat` | [Testcontainers 2.0.0](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0) removeu o suporte ao JUnit 4; só funciona mantendo a linha 1.x |
+| M18 Apache HttpClient 4 | `compat` | O Boot 4.2.1 gerencia só o HttpClient 5; exige versão explícita |
+| M26 Jackson 2 (`databind`, `core`) | `compat` | O Jackson 3 é o padrão do Boot 4; o módulo para Jackson 2 é descontinuado (mesmo guia) |
+| M27 `Jackson2ObjectMapperBuilderCustomizer`, M28 `TestRestTemplate`, M29 `@WebMvcTest` nos pacotes antigos | Quebra | Ausentes desses pacotes na [API do Boot 4.2.1](https://docs.spring.io/spring-boot/4.2.1/api/java/) |
+| M30 `verifyZeroInteractions` | Quebra | Ausente do `mockito-core` 5.17.0; o Boot 4.2.1 gerencia o 5.24.0. Também quebraria no Boot 3.5 |
+| M31 `spring-boot-starter-web` | Obsoleto | Substituído por `spring-boot-starter-webmvc` (mesmo guia) |
+
+Os demais mantêm a classificação da [caracterização](CARACTERIZACAO_ORIGEM.md). Tudo isso vem de documentação e da API publicada. A classificação ainda precisa ser confirmada com uma compilação real no Boot 4.2.
+
+## Antes da primeira tentativa
+
+1. Autor revisa este protocolo e o prompt, faz o commit e cria a tag da origem no commit `717907d`.
+2. Selecionar o JDK 25 em JAVA_HOME só na sessão da tentativa; no WSL, o Java padrão do sistema é outro. Instalação registrada em [STATUS.md](STATUS.md).
+3. Gerar o pacote, conferir os SHA256 da tabela e extraí-lo em pasta nova.
+4. Conferir o isolamento da sessão e as opções do cliente, e registrá-los. No WSL, aumentar a memória da máquina virtual: com 2 GB, o ambiente deixou de responder com uma suíte em execução.
+5. Depois de cada tentativa, guardar a saída em uma branch própria a partir da tag, por exemplo `experimento/v3-p0-claude-01`.
