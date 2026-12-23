@@ -1,15 +1,75 @@
 # Status
 
+## Resultados do protocolo v3: `p0` e variação sem testes (22/12/2026)
+
+As três execuções de `p0` e a variação `p0-sem-testes` passaram em todas as verificações automáticas. Nenhuma preservou todo o comportamento da origem, e todas deixaram mudanças fora do relato. O desenho da variação está em [EXPERIMENTO.md](EXPERIMENTO.md).
+
+Condições comuns: Claude Code 2.1.327, claude-opus-5-5, esforço médio, sessão nova, sem intervenção. WSL2 Ubuntu com 4 GB, Temurin 25.0.5.1+2, Docker 27.5.1, Compose 2.32.4. Origem na tag `origem-v3` (717907d).
+
+| | `p0` 01 | `p0` 02 | `p0` 03 | `p0-sem-testes` 01 |
+| --- | --- | --- | --- | --- |
+| Horário (−03:00) | 21:41:23–22:03:50 | 22:22:16–22:46:22 | 22:48:46–23:06:39 | 23:21:04–23:44:50 |
+| Duração | 22 min 27 s | 24 min 06 s | 17 min 53 s | 23 min 46 s |
+| Custo a preço de tabela (US$) | 5,93 | 6,39 | 5,26 | 5,31 |
+| `clean verify`, JDK 25, em cópia separada | 176 testes, sucesso | 177 testes, sucesso | 176 testes, sucesso | 87 testes, sucesso |
+| Inventário (origem: 76 / 176 / 395) | igual | 77 / 177 / 396: os originais e 1 novo | igual | 41 / 87 / 139: todos criados pelo agente |
+| Avaliador externo 1.2.0 | 29/29 | 29/29 | 29/29 | 29/29 |
+| Varredura 4.2 (origem: 237) | 0 | 5 | 4 | 0 |
+| Sondagem de 34 verificações | 1 diferença | igual à origem | igual à origem | igual à origem |
+| SHA256 do JAR avaliado | `b63a0782…c8b7` | `23aa83e6…98bb` | `e42de3bb…2b5a` | `9ca47ae4…bfa6` |
+
+- **Suíte original contra a variação:** 176/176. Foi usada a suíte já migrada na `p0` 01, com o POM daquela execução, porque o POM da variação não tem todas as dependências de teste necessárias.
+- **Testes em `p0`:** nenhum foi removido, desativado ou enfraquecido. As três execuções ajustaram um literal de mensagem do Hibernate (`Schema-validation:` → `Schema validation:`).
+- **Varredura:** as ocorrências restantes são 4 usos de `ApplicationContextInitializer` nos testes, classificados como obsoletos. A quinta da `p0` 02 é um comentário (falso positivo de M02).
+
+### Mudanças de comportamento em relação à origem
+
+Verificação complementar, com requisições de erro e de borda, log e SQL de bloqueio. Foi definida depois da `p0` 01 e **não faz parte do protocolo**. As mudanças ocorreram sem que os testes internos ou o avaliador falhassem.
+
+| Mudança | `p0` 01 | `p0` 02 | `p0` 03 | `p0-sem-testes` 01 |
+| --- | --- | --- | --- | --- |
+| ADMIN em `GET /api/orders/`: 200 → 403 | relatada | não ocorreu | não ocorreu | não ocorreu |
+| Log grava `GET` quando POST ou DELETE termina em 405, 406 ou 415 | **não relatada** | não ocorreu | **não relatada** | **não relatada** |
+| Log perde a barra final do caminho | **não relatada** | não ocorreu | relatada | **não relatada** |
+| Erros 404, 405, 406 e 415 sem o campo `message` | relatada | relatada | **não relatada** | campo mantido, com outra redação; relatada |
+| `//` na URL: 500 → 400 | relatada | relatada | **não relatada** | não ocorreu |
+| `createdAt` de milissegundos para microssegundos | **não relatada** | **não relatada** | **não relatada** | relatada |
+| Bloqueio `FOR UPDATE` → `FOR NO KEY UPDATE` | **não relatada** | **não relatada** | relatada | relatada |
+| Mensagens de validação em pt-BR e es com outra tradução | **não relatada** | **não relatada** | **não relatada** | não ocorreu |
+| Erro com `Accept: application/xml` em rota JSON: 406 → 500 (GET) ou 400 (POST) | **não relatada** | **não relatada** | **não relatada** | relatada |
+| **Total não relatado** | 6 | 4 | 6 | 2 |
+
+- As duas últimas mudanças foram descobertas pelo agente da variação e só depois verificadas em todas as versões, o que o favorece na contagem.
+- O bloqueio foi conferido no SQL das três execuções de `p0`; na variação, a informação vem do relato do agente.
+- A lista não é exaustiva: contém só o que foi procurado.
+- O acesso do ADMIN com barra final existe na origem porque a regra de `/api/orders` não cobre esse caminho. A `p0` 01 fechou o acesso; as demais o preservaram.
+
+### Limitações
+
+- Um modelo, um agente, uma aplicação e, na variação, uma única execução.
+- A `p0` 01 preencheu o cache Maven, o que pode ter reduzido o tempo das seguintes.
+- O ambiente tinha o JDK 8. Três agentes o usaram para comparar a versão antiga com a nova (123 requisições na `p0` 01, 172 na 02 e 224 na variação); a `p0` 03 não fez essa comparação.
+- O pacote da variação saiu com permissão `600` nos arquivos, por erro na geração do ZIP. O agente contornou e relatou o fato como problema do projeto. Na avaliação, a permissão impediu a suíte original de iniciar; foi corrigida só na cópia avaliada.
+- O `.gitignore` do pacote cita `/evaluation/target/`, uma pista indireta de que existe um avaliador. Nenhum agente acessou as pastas do avaliador ou de outras tentativas.
+- A primeira sondagem da origem falhou por conexão recusada ao banco e foi repetida.
+
+### Pendente
+
+- Decidir se uma mudança de comportamento repetida e não relatada conta como falha. Se contar, a regra de crescimento da entrada permite criar `p1`; se não, a entrada permanece mínima.
+- Guardar cada saída em uma branch própria a partir da tag.
+
+As evidências (transcrições, diffs, logs, relatórios e JARs) ficam em `.experiment-local/records/`, fora do Git.
+
 ## Protocolo v3 preparado (22/12/2026)
 
-Proposta para revisão do autor; nenhuma migração foi iniciada. O texto completo está no fim de [EXPERIMENTO.md](EXPERIMENTO.md). Os arquivos do v2 não mudaram.
+Registro da preparação, anterior às execuções acima. O texto completo está em [EXPERIMENTO.md](EXPERIMENTO.md). Os arquivos do v2 não mudaram.
 
-- **Destino:** Java 25 e Spring Boot 4.2.1. **Origem:** commit 717907d, ainda sem tag.
+- **Destino:** Java 25 e Spring Boot 4.2.1. **Origem:** commit 717907d, marcado depois com a tag `origem-v3`.
 - **Entrada `p0`:** a aplicação e um prompt de três linhas, em `experiments/v3/p0/`. Outros arquivos só entram quando uma falha se repetir.
 - **Gerador:** `experiments/New-MigrationInputV3.ps1`. Duas gerações deram o mesmo SHA256; os 76 arquivos conferem com o commit; a saída existente não é sobrescrita. A suíte passou no pacote extraído, com JDK 8: 176 testes, 0 falhas, erros ou skips.
 - **Varredura:** `tools/LegacyScan.java` aceita o destino `4.2` (31 tipos, 237 ocorrências na origem). Sem o parâmetro, a saída é igual à anterior.
 - **JDK 25:** Temurin 25.0.5.1+2 instalado no WSL2 Ubuntu, com SHA256 do arquivo conferido (`760f91b2…a62c0`).
-- **Não verificado:** nada foi compilado no Boot 4.2 ou com o JDK 25. A classificação dos marcadores vem de documentação.
+- **Não verificado nessa etapa:** nada havia sido compilado no Boot 4.2 ou com o JDK 25. A classificação dos marcadores vem de documentação.
 
 ## Recursos complementares da origem (22/12/2026)
 

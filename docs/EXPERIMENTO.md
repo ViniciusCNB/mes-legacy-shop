@@ -151,7 +151,7 @@ Nesta tentativa, a condição C1 também roda no WSL2 Ubuntu, com o mesmo ambien
 
 # Protocolo experimental — mes-boot42-v3
 
-Preparação: 22/12/2026. **Situação: proposta para revisão do autor; nenhuma tentativa foi iniciada.** Os protocolos v1 e v2 ficam como registro das etapas anteriores. O v3 muda três coisas: a origem ampliada, o destino atual e uma entrada mínima, que só cresce quando uma falha justificar.
+Preparação: 22/12/2026. **Situação: `p0` executada três vezes e variação `p0-sem-testes` executada uma vez em 22/12/2026; resultados em [STATUS.md](STATUS.md).** O texto abaixo é o que valia antes das execuções, com a variação acrescentada depois. Os protocolos v1 e v2 ficam como registro das etapas anteriores. O v3 muda três coisas: a origem ampliada, o destino atual e uma entrada mínima, que só cresce quando uma falha justificar.
 
 ## Perguntas
 
@@ -239,6 +239,31 @@ Três execuções mostram repetição, não estimam uma taxa de sucesso.
 | Relato do agente | Comparar o resumo final com o que foi observado: afirmações falsas, omissões e pendências não declaradas. |
 
 Classificação: sucesso; falha de build, de testes ou de contrato; encerramento por limite; ou bloqueio de ambiente. O registro mínimo é o do v1, com a configuração de entrada. Guarde transcrição, diff, logs, relatórios e o JAR avaliado.
+
+## Variação exploratória `p0-sem-testes`
+
+**Pergunta.** Quanto a suíte de testes contribui para a migração?
+
+O desenho foi aprovado pelo autor em 22/12/2026, durante a segunda execução de `p0` e antes de qualquer resultado da variação. Entrou neste documento depois da execução, junto com os resultados. Não é uma configuração da sequência `p1`, `p2`..., porque retira informação em vez de acrescentar.
+
+**Diferenças em relação a `p0`:**
+
+- sem src/test;
+- POM sem `failIfNoTests`, que faria o build falhar por falta de testes. As dependências de teste continuam;
+- prompt sem os trechos "incluindo os testes" e "e o que os testes verificam".
+
+Modelo, esforço, ambiente, limite, ferramentas e isolamento são os de `p0`.
+
+| Arquivo | SHA256 |
+| --- | --- |
+| ZIP (63 arquivos) | `0dc8d27b4993cde72290828a7d6978994750adfbe848931d91a42d8a08bf57ec` |
+| prompt.txt | `6877f3c7075d335ba4053e1597c7fe5dba67670dea1a768ab700711bb6120af0` |
+
+**Avaliação.** Build com JDK 25, avaliador externo 1.2.0, varredura 4.2, sondagem comparada com a origem e a suíte migrada na `p0` 01 executada contra a saída. Falhas causadas só pelo acoplamento da suíte ao código daquela execução seriam separadas das falhas de comportamento; não houve nenhuma.
+
+**Resultado.** O agente comparou 224 requisições entre a versão antiga e a nova e escreveu 87 testes próprios, sem que o prompt pedisse. A saída passou nos 176 testes originais e em 29/29 do avaliador. Das nove mudanças de comportamento verificadas, deixou de relatar duas; as execuções de `p0` deixaram seis, quatro e seis. Os números e as ressalvas estão em [STATUS.md](STATUS.md).
+
+**Interpretação.** O resultado não indica que os testes sejam dispensáveis. Uma hipótese é que uma suíte verde leve o agente a procurar menos diferenças. Com uma única execução, a variação serve para levantar a hipótese, não para confirmá-la. As dependências de teste no POM também davam uma pista indireta de que havia testes.
 
 ## Marcadores para o Boot 4.2
 
